@@ -5,6 +5,7 @@
   "outputDirectory": "dist",
   "rewrites": [
     { "source": "/api/:path*", "destination": "/api/index" },
+    { "source": "/projects/:slug", "destination": "/projects/:slug.html" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ],
   "functions": {

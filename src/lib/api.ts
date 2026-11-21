@@ -4,7 +4,8 @@
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
+const META_ENV = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
+const API_BASE = (META_ENV?.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 
 let csrfToken: string | null = null;
 

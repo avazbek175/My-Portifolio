@@ -1,34 +1,55 @@
 /**
- * @copyright 2025 codewithsadee
+ * @copyright 2025 cyberavaz
  * @license Apache-2.0
  */
 
-import type { JSX } from 'react';
+import type { ElementType, JSX } from 'react';
 
 export type ProjectType = {
-  imgSrc: string;
+  id: string;
+  slug: string;
   title: string;
+  summary: string;
+  description: string;
+  category: string;
   tags: string[];
+  coverUrl: string | null;
+  gallery: string[];
+  repoUrl: string | null;
+  liveUrl: string | null;
+  featured: boolean;
+  startDate: string | null;
+  endDate: string | null;
+  publishedAt: string | null;
+  seoTitle: string | null;
+  seoDescription: string | null;
+  imgSrc: string;
   projectLink: string;
 };
 
 export type ExperienceType = {
+  id: string;
   year: string;
   title: string;
   institute: string;
   desc: string;
+  link: string | null;
 };
 
 export type ServiceType = {
+  id: string;
   title: string;
   desc: string;
-  projects: string;
+  meta: string;
   icon: JSX.Element;
 };
 
 export type ToolsType = {
-  imgSrc: string;
+  id: string;
   label: string;
+  category: string;
+  description: string;
+  imgSrc: string | null;
 };
 
 export type StatsType = {
@@ -36,18 +57,11 @@ export type StatsType = {
   label: string;
 };
 
-export type TestimonialsType = {
-  name: string;
-  role: string;
-  image: string;
-  text: string;
-  link: string;
-};
-
 export type LinksType = {
   label: string;
   link: string;
-  icon: React.ElementType;
+  icon: ElementType;
+  external: boolean;
 };
 
 export type HeroType = {
@@ -56,15 +70,26 @@ export type HeroType = {
   name: string;
   role: string;
   description: string;
+  primaryCta: { label: string; href: string };
+  secondaryCta: { label: string; href: string };
 };
 
 export type AboutType = {
+  title: string;
+  description: string;
   bio: string[];
   highlights: string[];
 };
 
 export type ContactInfoType = {
+  title: string;
+  description: string;
   email: string;
   phone: string;
   location: string;
+};
+
+export type SeoMeta = {
+  title: string;
+  description: string;
 };

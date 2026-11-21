@@ -14,11 +14,18 @@ import {
   skillsCollection,
   type Experience,
   type NavLink,
+  type Page,
   type ServiceItem,
   type Skill,
 } from './content.service';
 import { sanitizeUrlLikeValues } from '../lib/urls';
 import { listPublishedProjects, type Project } from './projects.service';
+
+export type PublicPageMeta = {
+  title: string;
+  seoTitle: string;
+  seoDescription: string;
+};
 
 export type PublicContent = {
   settings: Record<string, Record<string, unknown>>;
@@ -26,6 +33,11 @@ export type PublicContent = {
     home: Record<string, unknown> | null;
     about: Record<string, unknown> | null;
     contact: Record<string, unknown> | null;
+  };
+  pageMeta: {
+    home: PublicPageMeta;
+    about: PublicPageMeta;
+    contact: PublicPageMeta;
   };
   nav: {
     header: NavLink[];
@@ -36,6 +48,32 @@ export type PublicContent = {
   experiences: Experience[];
   services: ServiceItem[];
   projects: Project[];
+};
+
+const pageMeta = (page: Page | null, fallback: PublicPageMeta): PublicPageMeta => ({
+  title: page?.title?.trim() || fallback.title,
+  seoTitle: page?.seoTitle?.trim() || fallback.seoTitle,
+  seoDescription: page?.seoDescription?.trim() || fallback.seoDescription,
+});
+
+const DEFAULT_PAGE_META: Record<keyof PublicContent['pageMeta'], PublicPageMeta> = {
+  home: {
+    title: 'Home',
+    seoTitle: 'CYBERAVAZ | Frontend Designer & Developer',
+    seoDescription:
+      'Portfolio of Avazbek — frontend designer and developer building fast, accessible web experiences.',
+  },
+  about: {
+    title: 'About',
+    seoTitle: 'About — Avazbek',
+    seoDescription:
+      'Frontend developer and designer focused on accessible, high-performance interfaces.',
+  },
+  contact: {
+    title: 'Contact',
+    seoTitle: 'Contact — Avazbek',
+    seoDescription: 'Get in touch with Avazbek for freelance projects and collaboration.',
+  },
 };
 
 export const getPublicContent = async (): Promise<PublicContent> => {
@@ -66,6 +104,11 @@ export const getPublicContent = async (): Promise<PublicContent> => {
       about: safe(about?.content ?? null),
       contact: safe(contact?.content ?? null),
     },
+    pageMeta: safe({
+      home: pageMeta(home, DEFAULT_PAGE_META.home),
+      about: pageMeta(about, DEFAULT_PAGE_META.about),
+      contact: pageMeta(contact, DEFAULT_PAGE_META.contact),
+    }),
     nav: {
       header: safe(header),
       footer: safe(footer),
@@ -78,4 +121,4 @@ export const getPublicContent = async (): Promise<PublicContent> => {
   };
 };
 
-export type { Project, NavLink, Skill, Experience, ServiceItem };
+export type { Project, NavLink, Skill, Experience, ServiceItem, Page };

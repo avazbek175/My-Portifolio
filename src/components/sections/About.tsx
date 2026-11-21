@@ -1,80 +1,99 @@
-/**
- * @copyright 2025 cyberavaz
- * @license Apache-2.0
- */
+import { Check } from 'lucide-react';
 
 import { Reveal } from '@/components/Reveal';
 import { SectionHeading } from '@/components/SectionHeading';
-
-import { CheckCircle2 } from 'lucide-react';
-
 import { useSiteContent } from '@/context/ContentContext.hooks';
 
 export const About = () => {
   const { about, tools } = useSiteContent();
 
+  const grouped = tools.reduce<Record<string, typeof tools>>((groups, tool) => {
+    const key = tool.category || 'Skills';
+    groups[key] = [...(groups[key] ?? []), tool];
+    return groups;
+  }, {});
+
   return (
-    <section id='about' className='scroll-mt-24 py-16 sm:py-20'>
-      <SectionHeading
-        eyebrow='About Me'
-        title='Turning ideas into interfaces'
-        description='A quick look at who I am, how I work and the tools I reach for every day.'
-      />
+    <section id='about' className='public-section scroll-mt-20'>
+      <div className='public-container'>
+        <SectionHeading
+          eyebrow='About'
+          title={about.title}
+          description={about.description}
+        />
 
-      <div className='mt-14 grid gap-10 lg:grid-cols-2 lg:gap-16'>
-        <Reveal className='flex flex-col justify-center'>
-          <div className='space-y-5'>
-            {about.bio.map((paragraph) => (
-              <p
-                key={paragraph.slice(0, 24)}
-                className='text-base leading-relaxed text-muted-foreground sm:text-lg'
-              >
-                {paragraph}
-              </p>
-            ))}
-          </div>
-
-          <ul className='mt-8 grid grid-cols-1 gap-3 sm:grid-cols-2'>
-            {about.highlights.map((highlight) => (
-              <li
-                key={highlight}
-                className='flex items-start gap-2.5 text-sm text-foreground'
-              >
-                <CheckCircle2 className='mt-0.5 size-4 shrink-0 text-primary' />
-                {highlight}
-              </li>
-            ))}
-          </ul>
-        </Reveal>
-
-        <Reveal delay={120}>
-          <div className='rounded-2xl border border-border bg-card p-6 sm:p-8'>
-            <h3 className='text-sm font-semibold uppercase tracking-[0.2em] text-primary'>
-              Tools I use
-            </h3>
-
-            <div className='mt-6 grid grid-cols-2 gap-4 sm:grid-cols-4'>
-              {tools.map((tool) => (
-                <div
-                  key={tool.label}
-                  className='group flex flex-col items-center gap-3 rounded-xl border border-border bg-background px-3 py-5 transition-colors hover:border-primary/50'
-                >
-                  <div className='flex size-12 items-center justify-center rounded-lg bg-background transition-transform duration-300 group-hover:-translate-y-1'>
-                    <img
-                      src={tool.imgSrc}
-                      alt={tool.label}
-                      loading='lazy'
-                      className='size-7 object-contain'
-                    />
-                  </div>
-                  <span className='text-center text-xs text-muted-foreground'>
-                    {tool.label}
-                  </span>
-                </div>
+        <div className='mt-14 grid gap-12 lg:grid-cols-2 lg:gap-20'>
+          <Reveal>
+            <div className='public-prose'>
+              {about.bio.map((paragraph) => (
+                <p key={paragraph.slice(0, 40)} className='text-base sm:text-lg'>
+                  {paragraph}
+                </p>
               ))}
             </div>
-          </div>
-        </Reveal>
+
+            {about.highlights.length > 0 && (
+              <ul className='mt-10 grid gap-px border border-line bg-line sm:grid-cols-2'>
+                {about.highlights.map((highlight) => (
+                  <li key={highlight} className='flex items-start gap-3 bg-background p-4 text-sm'>
+                    <Check className='mt-0.5 size-4 shrink-0 text-brand-text' />
+                    <span>{highlight}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Reveal>
+
+          <Reveal delay={120}>
+            <div className='public-surface p-6 sm:p-8'>
+              <p className='public-eyebrow'>
+                <span aria-hidden className='h-px w-8 bg-brand-text' />
+                Toolkit
+              </p>
+              <h3 className='public-heading mt-4 text-2xl text-ink'>What I work with</h3>
+
+              {Object.keys(grouped).length === 0 ? (
+                <p className='mt-6 text-sm text-ink-muted'>Skills are not available right now.</p>
+              ) : (
+                <div className='mt-8 space-y-8'>
+                  {Object.entries(grouped).map(([category, items]) => (
+                    <div key={category}>
+                      <p className='text-[0.65rem] font-bold uppercase tracking-[0.2em] text-ink-muted'>
+                        {category}
+                      </p>
+                      <ul className='mt-4 grid grid-cols-2 gap-px bg-line sm:grid-cols-3'>
+                        {items.map((tool) => (
+                          <li key={tool.id} className='bg-background p-4'>
+                            <div className='flex h-9 items-center'>
+                              {tool.imgSrc ? (
+                                <img
+                                  src={tool.imgSrc}
+                                  alt=''
+                                  loading='lazy'
+                                  className='h-7 w-7 object-contain'
+                                />
+                              ) : (
+                                <span className='flex size-7 items-center justify-center border border-line font-display text-xs font-bold text-brand-text'>
+                                  {tool.label.charAt(0).toUpperCase()}
+                                </span>
+                              )}
+                            </div>
+                            <p className='mt-3 text-sm font-medium text-ink'>{tool.label}</p>
+                            {tool.description && (
+                              <p className='mt-1 text-xs leading-relaxed text-ink-muted'>
+                                {tool.description}
+                              </p>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </Reveal>
+        </div>
       </div>
     </section>
   );

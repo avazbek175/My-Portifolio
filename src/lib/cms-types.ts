@@ -82,12 +82,23 @@ export type Page = {
   updatedAt: string;
 };
 
+export type PublicPageMeta = {
+  title: string;
+  seoTitle: string;
+  seoDescription: string;
+};
+
 export type PublicContent = {
   settings: Record<string, Record<string, unknown>>;
   pages: {
     home: Record<string, unknown> | null;
     about: Record<string, unknown> | null;
     contact: Record<string, unknown> | null;
+  };
+  pageMeta: {
+    home: PublicPageMeta;
+    about: PublicPageMeta;
+    contact: PublicPageMeta;
   };
   nav: {
     header: NavLink[];

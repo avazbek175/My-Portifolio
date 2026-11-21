@@ -1,65 +1,81 @@
-/**
- * @copyright 2025 cyberavaz
- * @license Apache-2.0
- */
+import { ArrowUp } from 'lucide-react';
 
 import { useSiteContent } from '@/context/ContentContext.hooks';
 
 export const Footer = () => {
-  const { navLinks, socialLinks, settings } = useSiteContent();
+  const { footerLinks, socialLinks, settings } = useSiteContent();
   const year = new Date().getFullYear();
 
   return (
-    <footer className='border-t border-border py-10'>
-      <div className='flex flex-col items-center gap-6 sm:flex-row sm:items-center sm:justify-between'>
-        <a href='#hero' className='group flex items-center gap-2'>
-          <span className='flex size-9 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground transition-transform group-hover:scale-105'>
-            {settings.name.charAt(0).toUpperCase()}
-          </span>
-          <span className='text-base font-semibold text-foreground transition-colors group-hover:text-primary'>
-            {settings.name}
-          </span>
-        </a>
-
-        <nav className='flex flex-wrap items-center justify-center gap-x-6 gap-y-2'>
-          {navLinks.map((link) => (
-            <a
-              key={link.label}
-              href={link.link}
-              className='text-sm text-muted-foreground transition-colors hover:text-primary'
-            >
-              {link.label}
+    <footer className='border-t border-line'>
+      <div className='public-container py-14 sm:py-16'>
+        <div className='grid gap-10 lg:grid-cols-[1.2fr_1fr_1fr]'>
+          <div>
+            <a href='#hero' className='group inline-flex items-center gap-3'>
+              <span className='flex size-10 items-center justify-center border border-brand-text font-display text-sm font-bold text-brand-text'>
+                {settings.name.charAt(0).toUpperCase()}
+              </span>
+              <span className='font-display text-lg font-bold uppercase tracking-[0.16em] text-ink transition-colors group-hover:text-brand-text'>
+                {settings.name}
+              </span>
             </a>
-          ))}
-        </nav>
+            {settings.footerNote && (
+              <p className='mt-5 max-w-sm text-sm leading-relaxed text-ink-muted'>
+                {settings.footerNote}
+              </p>
+            )}
+          </div>
 
-        <div className='flex gap-2.5'>
-          {socialLinks.map((social) => {
-            const Icon = social.icon;
-
-            return (
+          <nav aria-label='Footer' className='flex flex-col gap-2'>
+            <p className='text-[0.65rem] font-bold uppercase tracking-[0.2em] text-ink-muted'>
+              Navigate
+            </p>
+            {footerLinks.map((link) => (
               <a
-                key={social.label}
-                href={social.link}
-                aria-label={social.label}
-                target='_blank'
-                rel='noreferrer noopener'
-                className='flex size-9 items-center justify-center rounded-full border border-border text-muted-foreground transition-all hover:border-primary hover:text-primary'
+                key={link.label}
+                href={link.link}
+                target={link.external ? '_blank' : undefined}
+                rel={link.external ? 'noreferrer noopener' : undefined}
+                className='public-link w-fit text-sm text-ink-muted'
               >
-                <Icon className='size-4' />
+                {link.label}
               </a>
-            );
-          })}
-        </div>
-      </div>
+            ))}
+          </nav>
 
-      <div className='mt-8 flex flex-col items-center gap-2 border-t border-border pt-6 text-xs text-muted-foreground sm:flex-row sm:justify-between'>
-        <p>
-          © {year} {settings.name}. All rights reserved.
-        </p>
-        <p>
-          Built with React, TypeScript &amp; Tailwind CSS — deployed on Vercel.
-        </p>
+          <div>
+            <p className='text-[0.65rem] font-bold uppercase tracking-[0.2em] text-ink-muted'>
+              Connect
+            </p>
+            <div className='mt-3 flex flex-wrap gap-2'>
+              {socialLinks.map((social) => {
+                const Icon = social.icon;
+                return (
+                  <a
+                    key={social.label}
+                    href={social.link}
+                    aria-label={social.label}
+                    target='_blank'
+                    rel='noreferrer noopener'
+                    className='flex size-10 items-center justify-center border border-line text-ink-muted transition-colors hover:border-brand-text hover:text-brand-text'
+                  >
+                    <Icon className='size-4' />
+                  </a>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        <div className='mt-12 flex flex-col gap-4 border-t border-line pt-6 text-xs text-ink-muted sm:flex-row sm:items-center sm:justify-between'>
+          <p>
+            © {year} {settings.name}. All rights reserved.
+          </p>
+          <a href='#hero' className='public-link inline-flex items-center gap-2'>
+            Back to top
+            <ArrowUp className='size-3.5' />
+          </a>
+        </div>
       </div>
     </footer>
   );

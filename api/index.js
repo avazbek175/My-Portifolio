@@ -16707,6 +16707,28 @@ projectsRoutes.post("/:id/feature", async (c) => {
 import { Hono as Hono9 } from "hono";
 
 // server/services/public.service.ts
+var pageMeta = (page, fallback) => ({
+  title: page?.title?.trim() || fallback.title,
+  seoTitle: page?.seoTitle?.trim() || fallback.seoTitle,
+  seoDescription: page?.seoDescription?.trim() || fallback.seoDescription
+});
+var DEFAULT_PAGE_META = {
+  home: {
+    title: "Home",
+    seoTitle: "CYBERAVAZ | Frontend Designer & Developer",
+    seoDescription: "Portfolio of Avazbek \u2014 frontend designer and developer building fast, accessible web experiences."
+  },
+  about: {
+    title: "About",
+    seoTitle: "About \u2014 Avazbek",
+    seoDescription: "Frontend developer and designer focused on accessible, high-performance interfaces."
+  },
+  contact: {
+    title: "Contact",
+    seoTitle: "Contact \u2014 Avazbek",
+    seoDescription: "Get in touch with Avazbek for freelance projects and collaboration."
+  }
+};
 var getPublicContent = async () => {
   const [settings, home, about, contact] = await Promise.all([
     getSettings(),
@@ -16731,6 +16753,11 @@ var getPublicContent = async () => {
       about: safe(about?.content ?? null),
       contact: safe(contact?.content ?? null)
     },
+    pageMeta: safe({
+      home: pageMeta(home, DEFAULT_PAGE_META.home),
+      about: pageMeta(about, DEFAULT_PAGE_META.about),
+      contact: pageMeta(contact, DEFAULT_PAGE_META.contact)
+    }),
     nav: {
       header: safe(header),
       footer: safe(footer),

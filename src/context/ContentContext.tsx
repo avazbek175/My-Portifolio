@@ -14,15 +14,22 @@ import type { ContentContextValue } from './ContentContext.types';
 
 const ContentContext = createContext<ContentContextValue | null>(null);
 
-export const ContentProvider = ({ children }: { children: ReactNode }) => {
-  const [data, setData] = useState<PublicContent | null>(null);
-  const [loading, setLoading] = useState(true);
+type ContentProviderProps = {
+  children: ReactNode;
+  initialData?: PublicContent | null;
+};
+
+export const ContentProvider = ({ children, initialData }: ContentProviderProps) => {
+  const [data, setData] = useState<PublicContent | null>(initialData ?? null);
+  const [loading, setLoading] = useState(initialData === undefined);
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
 
   const reload = useCallback(() => setNonce((value) => value + 1), []);
 
   useEffect(() => {
+    if (initialData !== undefined && nonce === 0) return;
+
     const controller = new AbortController();
     let active = true;
 
@@ -44,7 +51,7 @@ export const ContentProvider = ({ children }: { children: ReactNode }) => {
       active = false;
       controller.abort();
     };
-  }, [nonce]);
+  }, [initialData, nonce]);
 
   const content = useMemo(() => buildSiteContent(data), [data]);
 
