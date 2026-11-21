@@ -15,6 +15,8 @@ export const setCsrfToken = (token: string | null): void => {
 
 export const getCsrfToken = (): string | null => csrfToken;
 
+export const apiUrl = (path: string): string => `${API_BASE}${path}`;
+
 export type ApiRequestOptions = {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
@@ -43,7 +45,7 @@ export const apiFetch = async <T>(
     headers.set('x-csrf-token', csrfToken);
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
+  const response = await fetch(apiUrl(path), {
     method,
     headers,
     body,

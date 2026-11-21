@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { RefreshCw, ShieldCheck, UserCog } from 'lucide-react';
+import { Mail, MessageCircle, PlugZap, RefreshCw, ShieldCheck, Smartphone, UserCog } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,13 +14,20 @@ import { formatRelative } from '@/admin/components/format';
 import { ErrorBanner, Field, Spinner } from '@/admin/components/ui';
 import { ConfirmDialog } from '@/admin/components/ConfirmDialog';
 import { useToast } from '@/admin/components/toast-context';
-import { changePassword, listSessions, revokeSession, updateProfile } from '@/admin/admin-api';
+import {
+  changePassword,
+  getIntegrations,
+  listSessions,
+  revokeSession,
+  updateProfile,
+} from '@/admin/admin-api';
 import { useAsync } from '@/admin/hooks/useAsync';
 import { useAuth } from '@/context/useAuth';
+import { cn } from '@/lib/utils';
 import type { SessionSummary } from '@/lib/cms-types';
 
 export const SettingsPage = () => {
-  const { admin, setAdmin, logout } = useAuth();
+  const { admin, setAdmin, logout, refresh } = useAuth();
   const navigate = useNavigate();
   const toast = useToast();
 
@@ -39,6 +46,7 @@ export const SettingsPage = () => {
     () => listSessions(),
     [],
   );
+  const integrationsState = useAsync(() => getIntegrations(), []);
 
   useEffect(() => {
     setName(admin?.name ?? '');
@@ -73,10 +81,11 @@ export const SettingsPage = () => {
     setError(null);
     try {
       await changePassword(currentPassword, newPassword);
-      toast.success('Password changed', 'Other sessions may be signed out.');
+      toast.success('Password changed', 'Other sessions have been signed out.');
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
+      await refresh();
       reloadSessions();
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : 'Failed to change password';
@@ -214,6 +223,74 @@ export const SettingsPage = () => {
                 </li>
               ))}
             </ul>
+          )}
+        </div>
+      </SectionCard>
+
+      <SectionCard>
+        <SectionHeader
+          title='Message integrations'
+          description='Provider availability is derived from server environment configuration.'
+          actions={
+            <Button variant='outline' size='sm' onClick={() => integrationsState.reload()}>
+              <RefreshCw className='size-4' />
+              Refresh
+            </Button>
+          }
+        />
+        <div className='p-5'>
+          {integrationsState.loading && !integrationsState.data ? (
+            <div className='space-y-2'>
+              {Array.from({ length: 3 }).map((_, index) => (
+                <Skeleton key={index} className='h-14 rounded-xl' />
+              ))}
+            </div>
+          ) : (
+            <div className='grid gap-3 lg:grid-cols-3'>
+              {(integrationsState.data?.items ?? []).map((item) => {
+                const Icon =
+                  item.provider === 'telegram'
+                    ? MessageCircle
+                    : item.provider === 'sms'
+                      ? Smartphone
+                      : Mail;
+                return (
+                  <div key={item.provider} className='rounded-xl border border-border/60 p-4'>
+                    <div className='flex items-center gap-2'>
+                      <Icon className='size-4 text-primary' />
+                      <p className='text-sm font-medium capitalize text-foreground'>{item.provider}</p>
+                      <span
+                        className={cn(
+                          'admin-pill ml-auto',
+                          item.configured ? 'admin-pill-success' : 'admin-pill-danger',
+                        )}
+                      >
+                        {item.configured ? 'Configured' : 'Unavailable'}
+                      </span>
+                    </div>
+                    <p className='mt-3 text-xs text-muted-foreground'>
+                      Webhook: {item.webhookConfigured ? 'configured' : 'not configured'}
+                    </p>
+                    {item.missing.length > 0 && (
+                      <p className='mt-1 break-words text-[11px] text-[color:var(--admin-warning)]'>
+                        Missing: {item.missing.join(', ')}
+                      </p>
+                    )}
+                    {item.lastError && (
+                      <p className='mt-1 text-[11px] text-destructive'>Last error: {item.lastError}</p>
+                    )}
+                    {item.lastSuccessAt && (
+                      <p className='mt-1 text-[11px] text-muted-foreground'>
+                        Last success {formatRelative(item.lastSuccessAt)}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+              {(integrationsState.data?.items.length ?? 0) === 0 && (
+                <EmptyStateBlock icon={PlugZap} title='No integration status available' />
+              )}
+            </div>
           )}
         </div>
       </SectionCard>

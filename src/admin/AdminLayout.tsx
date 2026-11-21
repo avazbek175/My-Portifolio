@@ -5,12 +5,20 @@ import { useAuth } from '@/context/useAuth';
 import { AdminSidebar } from '@/admin/components/AdminSidebar';
 import { AdminHeader } from '@/admin/components/AdminHeader';
 import { ToastProvider } from '@/admin/components/Toast';
-import { getDashboardStats, listMedia, listMessages, listProjects } from '@/admin/admin-api';
+import { useTheme } from '@/context/ThemeContext';
+import {
+  getConversationStats,
+  listConversations,
+  listMedia,
+  listMessages,
+  listProjects,
+} from '@/admin/admin-api';
 
 type SearchResult = { to: string; label: string; hint?: string };
 
 export const AdminLayout = () => {
   const { admin, logout } = useAuth();
+  const { theme } = useTheme();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [contentOpen, setContentOpen] = useState(false);
@@ -20,9 +28,9 @@ export const AdminLayout = () => {
 
   useEffect(() => {
     let cancelled = false;
-    getDashboardStats()
+    getConversationStats()
       .then((stats) => {
-        if (!cancelled) setUnreadCount(stats.messages.unread);
+        if (!cancelled) setUnreadCount(stats.unread);
       })
       .catch(() => undefined);
     return () => {
@@ -39,10 +47,11 @@ export const AdminLayout = () => {
         return;
       }
       try {
-        const [projects, media, messages] = await Promise.all([
+        const [projects, media, messages, conversations] = await Promise.all([
           listProjects({ search: query, pageSize: 5 }),
           listMedia({ search: query, pageSize: 5 }),
           listMessages({ search: query, pageSize: 5 }),
+          listConversations({ search: query, pageSize: 5 }),
         ]);
         if (cancelled) return;
         const matches: SearchResult[] = [
@@ -57,9 +66,14 @@ export const AdminLayout = () => {
             hint: 'Media',
           })),
           ...messages.items.map((message) => ({
-            to: `/admin/messages`,
+            to: `/admin/messages/legacy`,
             label: `${message.name} — ${message.subject}`,
-            hint: 'Message',
+            hint: 'Legacy message',
+          })),
+          ...conversations.items.map((conversation) => ({
+            to: `/admin/chats`,
+            label: `${conversation.visitorName} — ${conversation.subject}`,
+            hint: 'Conversation',
           })),
         ];
         setResults(matches.slice(0, 10));
@@ -86,14 +100,15 @@ export const AdminLayout = () => {
         onClose={() => setOpen(false)}
         showContent={contentOpen}
         onToggleContent={() => setContentOpen((value) => !value)}
+        unreadCount={unreadCount}
       />
     ),
-    [admin, open, contentOpen],
+    [admin, open, contentOpen, unreadCount],
   );
 
   return (
     <ToastProvider>
-      <div className='admin-shell min-h-screen'>
+      <div className='admin-shell min-h-screen' data-theme={theme}>
         <div className='flex w-full'>
           {sidebar}
 
@@ -117,7 +132,7 @@ export const AdminLayout = () => {
               onLogout={handleLogout}
             />
 
-            <main className='mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8'>
+            <main className='admin-page mx-auto w-full max-w-[1600px] flex-1 px-4 py-6 sm:px-6 lg:px-8'>
               <Outlet />
             </main>
           </div>

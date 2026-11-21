@@ -1,10 +1,36 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { Bell, ChevronDown, LogOut, Menu, Search, Settings, User } from 'lucide-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import {
+  Bell,
+  ChevronDown,
+  ChevronRight,
+  LogOut,
+  Menu,
+  Moon,
+  Search,
+  Settings,
+  Sun,
+  User,
+} from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { initialsOf } from '@/admin/components/format';
+import { useTheme } from '@/context/ThemeContext';
 import type { Admin } from '@/lib/cms-types';
+
+const labels: Record<string, string> = {
+  admin: 'Admin',
+  chats: 'Inbox',
+  messages: 'Inbox',
+  contacts: 'Contacts',
+  projects: 'Projects',
+  new: 'New project',
+  media: 'Media library',
+  content: 'Content',
+  audit: 'Audit log',
+  settings: 'Settings',
+  'contact-test': 'Contact test',
+};
 
 export const AdminHeader = ({
   admin,
@@ -24,6 +50,8 @@ export const AdminHeader = ({
   onLogout: () => void;
 }) => {
   const navigate = useNavigate();
+  const location = useLocation();
+  const { theme, toggleTheme } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -33,6 +61,10 @@ export const AdminHeader = ({
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         searchRef.current?.focus();
+      }
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+        searchRef.current?.blur();
       }
     };
     document.addEventListener('keydown', onKeyDown);
@@ -49,9 +81,13 @@ export const AdminHeader = ({
   }, [menuOpen]);
 
   const trimmed = searchValue.trim();
+  const crumbs = location.pathname.split('/').filter(Boolean).map((part) => ({
+    label: labels[part] ?? part.replace(/-/g, ' '),
+    to: `/${part}`,
+  }));
 
   return (
-    <header className='sticky top-0 z-30 flex items-center gap-3 border-b border-border/70 bg-[color:var(--background)]/80 px-4 py-3 backdrop-blur-xl sm:px-6'>
+    <header className='admin-header sticky top-0 z-30 flex items-center gap-3 border-b border-border/70 px-4 py-3 backdrop-blur-xl sm:px-6'>
       <Button
         variant='ghost'
         size='icon-sm'
@@ -62,7 +98,19 @@ export const AdminHeader = ({
         <Menu />
       </Button>
 
-      <div className='relative flex-1 max-w-md'>
+      <nav aria-label='Breadcrumb' className='hidden min-w-0 items-center gap-1 text-xs md:flex'>
+        <Link to='/admin' className='text-muted-foreground transition-colors hover:text-foreground'>
+          Home
+        </Link>
+        {crumbs.slice(1).map((crumb) => (
+          <span key={crumb.to} className='flex min-w-0 items-center gap-1'>
+            <ChevronRight className='size-3 shrink-0 text-muted-foreground/70' />
+            <span className='truncate capitalize text-foreground'>{crumb.label}</span>
+          </span>
+        ))}
+      </nav>
+
+      <div className='relative ml-auto w-full max-w-xs md:ml-4 md:mr-auto'>
         <div className='relative'>
           <Search className='pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground' />
           <input
@@ -70,7 +118,7 @@ export const AdminHeader = ({
             type='search'
             value={searchValue}
             aria-label='Global search'
-            placeholder='Search…'
+            placeholder='Search everything…'
             onChange={(event) => onSearchChange(event.target.value)}
             className='h-10 w-full rounded-xl border border-border bg-[color:var(--muted)]/40 pl-9 pr-16 text-sm text-foreground placeholder:text-muted-foreground transition-colors focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40'
           />
@@ -88,7 +136,7 @@ export const AdminHeader = ({
             ) : (
               searchResults.map((result) => (
                 <button
-                  key={result.to}
+                  key={`${result.to}-${result.label}`}
                   type='button'
                   onClick={() => {
                     navigate(result.to);
@@ -107,10 +155,20 @@ export const AdminHeader = ({
         )}
       </div>
 
-      <div className='ml-auto flex items-center gap-1.5'>
+      <div className='flex items-center gap-1.5'>
+        <Button
+          variant='ghost'
+          size='icon-sm'
+          onClick={toggleTheme}
+          aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+          title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+        >
+          {theme === 'dark' ? <Sun className='size-4' /> : <Moon className='size-4' />}
+        </Button>
+
         <Link
-          to='/admin/messages'
-          aria-label={`Messages${unreadCount ? `, ${unreadCount} unread` : ''}`}
+          to='/admin/chats'
+          aria-label={`Inbox${unreadCount ? `, ${unreadCount} unread` : ''}`}
           className='relative flex size-9 items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-[color:var(--accent)] hover:text-foreground'
         >
           <Bell className='size-4.5' />

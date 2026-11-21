@@ -156,6 +156,94 @@ export type Message = {
   updatedAt: string;
 };
 
+export type ConversationStatus = 'open' | 'pending' | 'archived';
+export type ConversationChannel = 'web' | 'email' | 'telegram' | 'sms';
+export type MessageChannel = 'email' | 'telegram' | 'sms';
+export type DeliveryStatus = 'pending' | 'sent' | 'delivered' | 'failed' | 'bounced';
+
+export type ChatAttachment = {
+  id: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+};
+
+export type ChatMessage = {
+  id: string;
+  conversationId: string;
+  direction: 'inbound' | 'outbound' | 'system';
+  senderType: 'visitor' | 'admin' | 'system' | 'provider';
+  senderName: string | null;
+  body: string;
+  channel: string;
+  provider: string | null;
+  deliveryStatus: DeliveryStatus;
+  deliveryError: string | null;
+  createdAt: string;
+  attachments: ChatAttachment[];
+};
+
+export type ConversationNote = {
+  id: string;
+  adminEmail: string | null;
+  body: string;
+  createdAt: string;
+};
+
+export type ConversationSummary = {
+  id: string;
+  subject: string;
+  status: ConversationStatus;
+  channel: ConversationChannel;
+  visitorName: string;
+  visitorEmail: string | null;
+  unread: boolean;
+  lastMessage: string;
+  lastMessageAt: string;
+  lastMessageDirection: string | null;
+  lastDeliveryStatus: DeliveryStatus | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ConversationDetail = ConversationSummary & {
+  visitorPhone: string | null;
+  visitorIp: string | null;
+  telegramStatus: string;
+  telegramChatId: string | null;
+  smsConsentAt: string | null;
+  smsConsentSource: string | null;
+  messages: ChatMessage[];
+  notes: ConversationNote[];
+};
+
+export type ConversationStats = {
+  total: number;
+  unread: number;
+  open: number;
+  archived: number;
+  channels: Record<ConversationChannel, number>;
+};
+
+export type ContactSummary = {
+  name: string;
+  email: string;
+  phone: string | null;
+  telegramStatus: string;
+  conversations: number;
+  lastActivityAt: string;
+};
+
+export type IntegrationStatus = {
+  provider: MessageChannel;
+  configured: boolean;
+  webhookConfigured: boolean;
+  missing: string[];
+  lastCheckAt: string | null;
+  lastSuccessAt: string | null;
+  lastError: string | null;
+};
+
 export type AuditEntry = {
   id: number;
   admin_email: string | null;
@@ -171,6 +259,7 @@ export type DashboardStats = {
   projects: { total: number; published: number; draft: number; featured: number };
   media: { total: number; totalBytes: number };
   messages: { total: number; unread: number };
+  conversations: { total: number; unread: number; open: number; archived: number };
   recentProjects: Array<{
     id: string;
     title: string;
@@ -183,6 +272,14 @@ export type DashboardStats = {
     subject: string;
     status: MessageStatus;
     createdAt: string;
+  }>;
+  recentConversations: Array<{
+    id: string;
+    name: string;
+    subject: string;
+    channel: string;
+    unread: boolean;
+    lastMessageAt: string;
   }>;
   recentMedia: Array<{
     id: string;

@@ -4,6 +4,7 @@ import {
   FileText,
   Image as ImageIcon,
   Mail,
+  MessageCircle,
   Plus,
   Sparkles,
   Upload,
@@ -22,11 +23,18 @@ import { StatusPill } from '@/admin/components/ui';
 import { getDashboardStats } from '@/admin/admin-api';
 import { useAsync } from '@/admin/hooks/useAsync';
 
+const channelLabels: Record<string, string> = {
+  web: 'Web',
+  email: 'Email',
+  telegram: 'Telegram',
+  sms: 'SMS',
+};
+
 const quickActions = [
   { to: '/admin/projects/new', label: 'New project', icon: Plus },
   { to: '/admin/media', label: 'Upload media', icon: Upload },
-  { to: '/admin/messages', label: 'Inbox', icon: Mail },
-  { to: '/admin/content', label: 'Edit content', icon: Sparkles },
+  { to: '/admin/chats', label: 'Open inbox', icon: MessageCircle },
+  { to: '/admin/contacts', label: 'Contacts', icon: Mail },
 ];
 
 export const DashboardPage = () => {
@@ -36,8 +44,8 @@ export const DashboardPage = () => {
     return (
       <div className='space-y-6'>
         <PageHeader title='Dashboard' description='Overview of your portfolio content.' />
-        <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
-          {Array.from({ length: 4 }).map((_, index) => (
+        <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-5'>
+          {Array.from({ length: 5 }).map((_, index) => (
             <Skeleton key={index} className='h-28 rounded-2xl' />
           ))}
         </div>
@@ -66,7 +74,7 @@ export const DashboardPage = () => {
 
       {data && (
         <>
-          <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
+          <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-5'>
             <StatCard
               label='Projects'
               value={data.projects.total}
@@ -87,6 +95,13 @@ export const DashboardPage = () => {
               hint={`${data.messages.unread} unread`}
               icon={Mail}
               tone={data.messages.unread > 0 ? 'warning' : 'success'}
+            />
+            <StatCard
+              label='Conversations'
+              value={data.conversations.total}
+              hint={`${data.conversations.unread} unread · ${data.conversations.open} open`}
+              icon={MessageCircle}
+              tone={data.conversations.unread > 0 ? 'warning' : 'success'}
             />
             <StatCard
               label='Featured'
@@ -195,6 +210,50 @@ export const DashboardPage = () => {
                             </span>
                           </span>
                           <StatusPill status={message.status} />
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </SectionCard>
+
+            <SectionCard>
+              <SectionHeader
+                title='Recent conversations'
+                actions={
+                  <Link
+                    to='/admin/chats'
+                    className='inline-flex items-center gap-1 text-xs text-primary hover:underline'
+                  >
+                    Open inbox <ArrowRight className='size-3.5' />
+                  </Link>
+                }
+              />
+              <div className='p-2'>
+                {data.recentConversations.length === 0 ? (
+                  <p className='px-3 py-8 text-center text-sm text-muted-foreground'>
+                    No conversations yet.
+                  </p>
+                ) : (
+                  <ul className='divide-y divide-border/60'>
+                    {data.recentConversations.map((conversation) => (
+                      <li key={conversation.id}>
+                        <Link
+                          to='/admin/chats'
+                          className='flex items-center justify-between gap-4 rounded-lg px-3 py-3 transition-colors hover:bg-[color:var(--accent)]/50'
+                        >
+                          <span className='min-w-0'>
+                            <span className='block truncate text-sm font-medium text-foreground'>
+                              {conversation.subject}
+                            </span>
+                            <span className='block truncate text-xs text-muted-foreground'>
+                              {conversation.name} · {channelLabels[conversation.channel] ?? conversation.channel}
+                            </span>
+                          </span>
+                          <span className='shrink-0 text-[11px] text-muted-foreground'>
+                            {formatRelative(conversation.lastMessageAt)}
+                          </span>
                         </Link>
                       </li>
                     ))}

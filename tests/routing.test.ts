@@ -74,4 +74,28 @@ describe('api routing', () => {
     expect(text).not.toContain('$argon2');
     expect(text).not.toContain('passwordHash');
   });
+
+  it('protects the cron outbox endpoint with a bearer secret', async () => {
+    process.env.CRON_SECRET = 'phase4-cron-secret';
+    try {
+      const unauthenticated = await app.request(`${base}/api/cron/outbox`, { method: 'POST' });
+      expect(unauthenticated.status).toBe(401);
+
+      const wrongSecret = await app.request(`${base}/api/cron/outbox`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer wrong-secret' },
+      });
+      expect(wrongSecret.status).toBe(401);
+
+      const authorized = await app.request(`${base}/api/cron/outbox`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer phase4-cron-secret' },
+      });
+      expect(authorized.status).toBe(200);
+      const body = (await authorized.json()) as { ok: boolean };
+      expect(body.ok).toBe(true);
+    } finally {
+      delete process.env.CRON_SECRET;
+    }
+  });
 });

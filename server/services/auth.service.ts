@@ -218,6 +218,19 @@ export const revokeOtherSessions = async (
   );
 };
 
+export const rotateSessionCsrf = async (sessionId: string): Promise<string> => {
+  const db = await getDb();
+  const csrfToken = randomBytes(32).toString('base64url');
+  const rows = await db.query<{ csrf_token: string }>(
+    `update sessions
+     set csrf_token = $2, last_seen_at = now()
+     where id = $1 and revoked_at is null
+     returning csrf_token`,
+    [sessionId, csrfToken],
+  );
+  return rows[0]?.csrf_token ?? csrfToken;
+};
+
 export const listSessions = async (
   adminId: string,
   currentSessionId: string,

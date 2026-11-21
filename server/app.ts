@@ -17,12 +17,14 @@ import { seedDefaultsOn } from './services/seed.service';
 import { auditRoutes } from './routes/audit';
 import { authRoutes } from './routes/auth';
 import { contentRoutes } from './routes/content';
+import { conversationsRoutes, outboxRoutes } from './routes/conversations';
 import { dashboardRoutes } from './routes/dashboard';
 import { filesRoutes } from './routes/files';
 import { mediaRoutes } from './routes/media';
 import { messagesRoutes } from './routes/messages';
 import { projectsRoutes } from './routes/projects';
 import { publicRoutes } from './routes/public';
+import { webhookRoutes } from './routes/webhooks';
 import type { AppEnv } from './types';
 
 export const createApp = () => {
@@ -46,6 +48,8 @@ export const createApp = () => {
   );
 
   app.route('/api/public', publicRoutes);
+  app.route('/api/webhooks', webhookRoutes);
+  app.route('/api/cron/outbox', outboxRoutes);
   app.route('/api/files', filesRoutes);
   app.route('/api/auth', authRoutes);
 
@@ -55,6 +59,7 @@ export const createApp = () => {
   admin.route('/projects', projectsRoutes);
   admin.route('/media', mediaRoutes);
   admin.route('/messages', messagesRoutes);
+  admin.route('/conversations', conversationsRoutes);
   admin.route('/content', contentRoutes);
   admin.route('/audit', auditRoutes);
   app.route('/api/admin', admin);

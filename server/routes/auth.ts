@@ -21,6 +21,7 @@ import {
   recordLoginAttempt,
   revokeOtherSessions,
   revokeSession,
+  rotateSessionCsrf,
   updateAdminProfile,
 } from '../services/auth.service';
 import { emailSchema } from '../services/password';
@@ -127,6 +128,7 @@ authRoutes.post('/password', requireAdmin, async (c) => {
   });
 
   await revokeOtherSessions(session.admin.id, session.sessionId);
+  const csrfToken = await rotateSessionCsrf(session.sessionId);
 
   await recordAudit({
     adminId: session.admin.id,
@@ -137,7 +139,7 @@ authRoutes.post('/password', requireAdmin, async (c) => {
     ip: getClientIp(c),
   });
 
-  return c.json({ ok: true });
+  return c.json({ ok: true, csrfToken });
 });
 
 authRoutes.patch('/profile', requireAdmin, async (c) => {

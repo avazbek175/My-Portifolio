@@ -171,8 +171,8 @@ export const defaultProjects = [
     summary: 'A music streaming experience with playlists, search and playback.',
     description:
       'A full-stack music application featuring authentication, playlists, search and audio playback. Built with React on the frontend and Node/Express with MongoDB on the backend.',
-    coverUrl: '/images/project-ph-1.jpeg',
-    gallery: ['/images/project-ph-1.jpeg'],
+    coverUrl: '/images/project-ph-1.avif',
+    gallery: ['/images/project-ph-1.avif'],
     category: 'Web App',
     tags: ['React', 'Node.js', 'MongoDB'],
     repoUrl: 'https://github.com/avazbek175',
@@ -187,8 +187,8 @@ export const defaultProjects = [
     summary: 'A fast, accessible portfolio with a custom admin CMS.',
     description:
       'A personal portfolio built with React, TypeScript, Vite and Tailwind CSS, including a full content management system with authentication and a media library.',
-    coverUrl: '/images/project-ph-2.jpeg',
-    gallery: ['/images/project-ph-2.jpeg'],
+    coverUrl: '/images/project-ph-2.avif',
+    gallery: ['/images/project-ph-2.avif'],
     category: 'Website',
     tags: ['React', 'TypeScript', 'Tailwind CSS'],
     repoUrl: 'https://github.com/avazbek175/My-Portifolio',
@@ -203,8 +203,8 @@ export const defaultProjects = [
     summary: 'A modern analytics dashboard with charts and dark mode.',
     description:
       'A responsive analytics dashboard interface with data visualisation, filters and a polished dark theme.',
-    coverUrl: '/images/project-ph-3.jpeg',
-    gallery: ['/images/project-ph-3.jpeg'],
+    coverUrl: '/images/project-ph-3.avif',
+    gallery: ['/images/project-ph-3.avif'],
     category: 'UI Kit',
     tags: ['React', 'Tailwind CSS'],
     repoUrl: null,
@@ -219,8 +219,8 @@ export const defaultProjects = [
     summary: 'A product catalogue with cart and checkout flow.',
     description:
       'An e-commerce storefront with product listings, cart, and a responsive checkout flow.',
-    coverUrl: '/images/project-ph-4.jpeg',
-    gallery: ['/images/project-ph-4.jpeg'],
+    coverUrl: '/images/project-ph-4.avif',
+    gallery: ['/images/project-ph-4.avif'],
     category: 'E-commerce',
     tags: ['React', 'Express.js'],
     repoUrl: null,

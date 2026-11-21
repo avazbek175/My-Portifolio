@@ -2,11 +2,21 @@
  * Typed helpers for the admin API.
  */
 
-import { apiFetch } from '@/lib/api';
+import { apiFetch, apiUrl } from '@/lib/api';
 import type {
   Admin,
   AuditEntry,
+  ContactSummary,
+  ConversationChannel,
+  ConversationDetail,
+  ConversationNote,
+  ConversationStats,
+  ConversationStatus,
+  ConversationSummary,
   DashboardStats,
+  DeliveryStatus,
+  IntegrationStatus,
+  MessageChannel,
   Experience,
   MediaItem,
   Message,
@@ -131,6 +141,77 @@ export const setMessageStatus = (id: string, status: MessageStatus) =>
 
 export const deleteMessage = (id: string) =>
   apiFetch<{ ok: true }>(`/api/admin/messages/${id}`, { method: 'DELETE' });
+
+/* ------------------------------ Conversations ---------------------------- */
+
+export type ConversationListParams = {
+  status?: ConversationStatus;
+  channel?: ConversationChannel;
+  unread?: boolean;
+  search?: string;
+  page?: number;
+  pageSize?: number;
+};
+
+export type ConversationReplyInput = {
+  channel: MessageChannel;
+  body: string;
+  idempotencyKey: string;
+  attachmentMediaIds?: string[];
+};
+
+export const listConversations = (params: ConversationListParams = {}) =>
+  apiFetch<Paginated<ConversationSummary>>(
+    `/api/admin/conversations${toQuery(params)}`,
+  );
+
+export const getConversation = (id: string) =>
+  apiFetch<ConversationDetail>(`/api/admin/conversations/${id}`);
+
+export const getConversationStats = () =>
+  apiFetch<ConversationStats>('/api/admin/conversations/stats');
+
+export const listContacts = () =>
+  apiFetch<{ items: ContactSummary[] }>('/api/admin/conversations/contacts');
+
+export const getIntegrations = () =>
+  apiFetch<{ items: IntegrationStatus[] }>('/api/admin/conversations/integrations');
+
+export const processOutbox = () =>
+  apiFetch<{ ok: true; processed: number; succeeded: number; failed: number }>(
+    '/api/admin/conversations/outbox/process',
+    { method: 'POST' },
+  );
+
+export const updateConversation = (
+  id: string,
+  input: { status?: ConversationStatus; unread?: boolean },
+) =>
+  apiFetch<ConversationSummary>(`/api/admin/conversations/${id}`, {
+    method: 'PATCH',
+    body: input,
+  });
+
+export const createConversationReply = (id: string, input: ConversationReplyInput) =>
+  apiFetch<{
+    message: ConversationDetail['messages'][number];
+    deliveryStatus: DeliveryStatus;
+    error: string | null;
+  }>(`/api/admin/conversations/${id}/messages`, { method: 'POST', body: input });
+
+export const createConversationNote = (id: string, body: string) =>
+  apiFetch<ConversationNote>(`/api/admin/conversations/${id}/notes`, {
+    method: 'POST',
+    body: { body },
+  });
+
+export const createTelegramToken = (id: string) =>
+  apiFetch<{ url: string; expiresAt: string }>(`/api/admin/conversations/${id}/telegram-token`, {
+    method: 'POST',
+  });
+
+export const conversationAttachmentUrl = (conversationId: string, attachmentId: string) =>
+  apiUrl(`/api/admin/conversations/${conversationId}/attachments/${attachmentId}`);
 
 /* --------------------------------- Content ------------------------------- */
 

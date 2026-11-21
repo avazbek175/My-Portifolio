@@ -73,6 +73,7 @@ export const env = {
 
   appUrl: process.env.APP_URL?.trim() || 'http://localhost:5173',
   trustedProxyHeader: rawTrustedProxyHeader,
+  cronSecret: process.env.CRON_SECRET?.trim() || undefined,
 
   storage: {
     driver: storageDriver,
@@ -148,6 +149,59 @@ export const env = {
       process.env.UPLOAD_RATE_MAX,
       30,
     ),
+    messageWindowSeconds: parsePositiveInt(
+      'MESSAGE_RATE_WINDOW',
+      process.env.MESSAGE_RATE_WINDOW,
+      60,
+    ),
+    messageMaxRequests: parsePositiveInt(
+      'MESSAGE_RATE_MAX',
+      process.env.MESSAGE_RATE_MAX,
+      10,
+    ),
+  },
+
+  messaging: {
+    email: {
+      provider: process.env.EMAIL_PROVIDER?.trim().toLowerCase() || 'resend',
+      apiKey: process.env.EMAIL_PROVIDER_API_KEY?.trim() || undefined,
+      apiUrl:
+        process.env.EMAIL_PROVIDER_API_URL?.trim() ||
+        'https://api.resend.com/emails',
+      from: process.env.EMAIL_FROM?.trim() || undefined,
+      webhookSecret: process.env.EMAIL_WEBHOOK_SECRET?.trim() || undefined,
+    },
+    telegram: {
+      botToken: process.env.TELEGRAM_BOT_TOKEN?.trim() || undefined,
+      botUsername: process.env.TELEGRAM_BOT_USERNAME?.trim().replace(/^@/, '') || undefined,
+      webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET?.trim() || undefined,
+      apiBaseUrl:
+        process.env.TELEGRAM_API_BASE_URL?.trim() || 'https://api.telegram.org',
+    },
+    sms: {
+      provider: process.env.SMS_PROVIDER?.trim().toLowerCase() || 'generic',
+      apiKey: process.env.SMS_PROVIDER_API_KEY?.trim() || undefined,
+      apiUrl: process.env.SMS_PROVIDER_API_URL?.trim() || undefined,
+      from: process.env.SMS_FROM?.trim() || undefined,
+      webhookSecret: process.env.SMS_WEBHOOK_SECRET?.trim() || undefined,
+    },
+    outbox: {
+      maxAttempts: parsePositiveInt(
+        'OUTBOX_MAX_ATTEMPTS',
+        process.env.OUTBOX_MAX_ATTEMPTS,
+        5,
+      ),
+      retryBaseSeconds: parsePositiveInt(
+        'OUTBOX_RETRY_BASE_SECONDS',
+        process.env.OUTBOX_RETRY_BASE_SECONDS,
+        30,
+      ),
+      claimLeaseSeconds: parsePositiveInt(
+        'OUTBOX_CLAIM_LEASE_SECONDS',
+        process.env.OUTBOX_CLAIM_LEASE_SECONDS,
+        300,
+      ),
+    },
   },
 } as const;
 

@@ -20,12 +20,29 @@ import { SectionHeading } from '@/components/SectionHeading';
 import { useSiteContent } from '@/context/ContentContext.hooks';
 import { apiFetch } from '@/lib/api';
 
-const contactSchema = z.object({
-  name: z.string().min(2, 'Please enter your name'),
-  email: z.email('Please enter a valid email address'),
-  subject: z.string().min(3, 'Please add a subject'),
-  message: z.string().min(10, 'Message should be at least 10 characters'),
-});
+const contactSchema = z
+  .object({
+    name: z.string().min(2, 'Please enter your name'),
+    email: z.email('Please enter a valid email address'),
+    subject: z.string().min(3, 'Please add a subject'),
+    message: z.string().min(10, 'Message should be at least 10 characters'),
+    phone: z
+      .string()
+      .trim()
+      .refine((value) => !value || /^\+?[0-9][0-9\s()-]{6,20}$/.test(value), {
+        message: 'Please enter a valid phone number',
+      }),
+    smsConsent: z.boolean(),
+  })
+  .refine((value) => !value.smsConsent || Boolean(value.phone), {
+    message: 'Add a phone number if you want SMS updates',
+    path: ['phone'],
+  });
+
+const newIdempotencyKey = (): string =>
+  typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 type ContactValues = z.infer<typeof contactSchema>;
 
@@ -33,6 +50,7 @@ export const Contact = () => {
   const { contact: contactInfo, socialLinks } = useSiteContent();
   const [status, setStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [idempotencyKey, setIdempotencyKey] = useState(newIdempotencyKey);
 
   const details: Array<{
     icon: ElementType;
@@ -63,7 +81,7 @@ export const Contact = () => {
 
   const form = useForm<ContactValues>({
     resolver: zodResolver(contactSchema),
-    defaultValues: { name: '', email: '', subject: '', message: '' },
+    defaultValues: { name: '', email: '', subject: '', message: '', phone: '', smsConsent: false },
     mode: 'onBlur',
   });
 
@@ -71,9 +89,14 @@ export const Contact = () => {
     setStatus('idle');
     setErrorMessage(null);
     try {
-      await apiFetch('/api/public/contact', { method: 'POST', body: values });
+      await apiFetch('/api/public/contact', {
+        method: 'POST',
+        body: values,
+        headers: { 'x-idempotency-key': idempotencyKey },
+      });
       setStatus('success');
       form.reset();
+      setIdempotencyKey(newIdempotencyKey());
     } catch (cause) {
       setStatus('error');
       setErrorMessage(cause instanceof Error ? cause.message : 'Unable to send your message');
@@ -196,6 +219,19 @@ export const Contact = () => {
                   />
                   <FormField
                     control={form.control}
+                    name='phone'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Phone (optional)</FormLabel>
+                        <FormControl>
+                          <Input type='tel' placeholder='+1 555 000 1234' {...field} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
                     name='subject'
                     render={({ field }) => (
                       <FormItem className='sm:col-span-2'>
@@ -220,6 +256,28 @@ export const Contact = () => {
                             {...field}
                           />
                         </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name='smsConsent'
+                    render={({ field }) => (
+                      <FormItem className='sm:col-span-2'>
+                        <label className='flex cursor-pointer items-start gap-3 text-sm text-ink-muted'>
+                          <input
+                            type='checkbox'
+                            checked={field.value}
+                            onChange={(event) => field.onChange(event.target.checked)}
+                            onBlur={field.onBlur}
+                            className='mt-1 size-4 accent-[color:var(--brand)]'
+                          />
+                          <span>
+                            I agree to receive SMS updates about this enquiry. Optional; email
+                            replies work without it.
+                          </span>
+                        </label>
                         <FormMessage />
                       </FormItem>
                     )}

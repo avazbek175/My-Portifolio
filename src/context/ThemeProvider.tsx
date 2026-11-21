@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 
 import { ThemeContext, type Theme } from './ThemeContext';
 
-const STORAGE_KEY = 'portfolio-theme';
-
 const parseHex = (value: string): [number, number, number] | null => {
   const raw = value.trim().replace('#', '');
   const full = raw.length === 3 ? raw.split('').map((char) => char + char).join('') : raw;
@@ -31,43 +29,43 @@ const toHex = ([r, g, b]: [number, number, number]): string =>
 const darken = (rgb: [number, number, number], amount: number): [number, number, number] =>
   rgb.map((value) => value * (1 - amount)) as [number, number, number];
 
-const readStoredTheme = (): Theme | null => {
-  try {
-    const value = window.localStorage.getItem(STORAGE_KEY);
-    return value === 'dark' || value === 'light' ? value : null;
-  } catch {
-    return null;
-  }
-};
-
 const systemTheme = (): Theme =>
   typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches
     ? 'light'
     : 'dark';
-
-const initialTheme = (defaultTheme: Theme): Theme => {
-  if (typeof window === 'undefined') return defaultTheme;
-  return readStoredTheme() ?? (defaultTheme === 'light' ? 'light' : systemTheme());
-};
 
 export const ThemeProvider = ({
   children,
   defaultTheme = 'dark',
   accentColor = '#4ade80',
   fontFamily,
+  storageKey = 'portfolio-theme',
 }: {
   children: ReactNode;
   defaultTheme?: Theme;
   accentColor?: string;
   fontFamily?: string;
+  storageKey?: string;
 }) => {
-  const [theme, setThemeState] = useState<Theme>(() => initialTheme(defaultTheme));
+  const readStoredTheme = useCallback((): Theme | null => {
+    try {
+      const value = window.localStorage.getItem(storageKey);
+      return value === 'dark' || value === 'light' ? value : null;
+    } catch {
+      return null;
+    }
+  }, [storageKey]);
+
+  const [theme, setThemeState] = useState<Theme>(() => {
+    if (typeof window === 'undefined') return defaultTheme;
+    return readStoredTheme() ?? (defaultTheme === 'light' ? 'light' : systemTheme());
+  });
 
   useEffect(() => {
     if (readStoredTheme()) return;
     const next = defaultTheme === 'light' ? 'light' : systemTheme();
     queueMicrotask(() => setThemeState(next));
-  }, [defaultTheme]);
+  }, [defaultTheme, readStoredTheme]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -95,28 +93,31 @@ export const ThemeProvider = ({
     const onChange = (event: MediaQueryListEvent) => setThemeState(event.matches ? 'light' : 'dark');
     media.addEventListener('change', onChange);
     return () => media.removeEventListener('change', onChange);
-  }, []);
+  }, [readStoredTheme]);
 
-  const setTheme = useCallback((next: Theme) => {
-    setThemeState(next);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, next);
-    } catch {
-      return;
-    }
-  }, []);
+  const setTheme = useCallback(
+    (next: Theme) => {
+      setThemeState(next);
+      try {
+        window.localStorage.setItem(storageKey, next);
+      } catch {
+        return;
+      }
+    },
+    [storageKey],
+  );
 
   const toggleTheme = useCallback(() => {
     setThemeState((current) => {
       const next = current === 'dark' ? 'light' : 'dark';
       try {
-        window.localStorage.setItem(STORAGE_KEY, next);
+        window.localStorage.setItem(storageKey, next);
       } catch {
         return next;
       }
       return next;
     });
-  }, []);
+  }, [storageKey]);
 
   const value = useMemo(() => ({ theme, setTheme, toggleTheme }), [theme, setTheme, toggleTheme]);
 

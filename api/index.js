@@ -1,203 +1,277 @@
 import { createRequire as __createRequire } from 'node:module';
 const require = __createRequire(import.meta.url);
 var __defProp = Object.defineProperty;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __esm = (fn, res) => function __init() {
+  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+};
 var __export = (target, all) => {
   for (var name in all)
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
+// server/lib/db-ssl.ts
+import { readFileSync } from "node:fs";
+var loadPem, parseSslMode, resolveDatabaseSslOptions;
+var init_db_ssl = __esm({
+  "server/lib/db-ssl.ts"() {
+    loadPem = (name, value, header) => {
+      if (value.includes(header)) return value;
+      let contents;
+      try {
+        contents = readFileSync(value, "utf8");
+      } catch {
+        throw new Error(`Invalid ${name}: expected inline PEM or a readable file path`);
+      }
+      if (!contents.includes(header)) {
+        throw new Error(`Invalid ${name}: expected a PEM-encoded value`);
+      }
+      return contents;
+    };
+    parseSslMode = (databaseUrl) => {
+      try {
+        return new URL(databaseUrl).searchParams.get("sslmode")?.toLowerCase() ?? "";
+      } catch {
+        throw new Error("Invalid DATABASE_URL: expected a PostgreSQL connection string");
+      }
+    };
+    resolveDatabaseSslOptions = (input) => {
+      if (!input.databaseUrl) return void 0;
+      const sslMode = parseSslMode(input.databaseUrl);
+      const isProduction = input.nodeEnv === "production";
+      if (isProduction && sslMode === "disable") {
+        throw new Error("Invalid DATABASE_URL: sslmode=disable is not allowed in production");
+      }
+      if (sslMode && !["disable", "require", "verify-ca", "verify-full"].includes(sslMode)) {
+        throw new Error("Invalid DATABASE_URL: unsupported sslmode");
+      }
+      if (!isProduction && (sslMode === "disable" || sslMode === "")) return void 0;
+      if (input.cert && !input.key || !input.cert && input.key) {
+        throw new Error("Invalid DATABASE_SSL_CERT/DATABASE_SSL_KEY: both must be set together");
+      }
+      const options = { rejectUnauthorized: true };
+      if (input.ca) {
+        options.ca = loadPem("DATABASE_SSL_CA", input.ca, "-----BEGIN CERTIFICATE-----");
+      }
+      if (input.cert && input.key) {
+        options.cert = loadPem("DATABASE_SSL_CERT", input.cert, "-----BEGIN CERTIFICATE-----");
+        options.key = loadPem("DATABASE_SSL_KEY", input.key, "PRIVATE KEY-----");
+      }
+      return options;
+    };
+  }
+});
+
+// server/env.ts
+var env_exports = {};
+__export(env_exports, {
+  env: () => env,
+  parsePositiveInt: () => parsePositiveInt,
+  validateProductionEnv: () => validateProductionEnv
+});
+var parsePositiveInt, blobToken, rawStorageDriver, storageDriver, rawBlobAccess, rawTrustedProxyHeader, databaseSsl, maxTotalBytes, env, validateProductionEnv;
+var init_env = __esm({
+  "server/env.ts"() {
+    init_db_ssl();
+    parsePositiveInt = (name, raw, fallback) => {
+      const value = raw?.trim();
+      if (!value) return fallback;
+      if (!/^\d+$/.test(value)) {
+        throw new Error(`Invalid ${name}: expected a positive integer`);
+      }
+      const parsed = Number(value);
+      if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+        throw new Error(`Invalid ${name}: expected a positive integer`);
+      }
+      return parsed;
+    };
+    blobToken = process.env.BLOB_READ_WRITE_TOKEN?.trim() || "";
+    rawStorageDriver = process.env.STORAGE_DRIVER?.trim().toLowerCase();
+    if (rawStorageDriver && rawStorageDriver !== "local" && rawStorageDriver !== "vercel-blob") {
+      throw new Error("Invalid STORAGE_DRIVER: expected local or vercel-blob");
+    }
+    storageDriver = rawStorageDriver ?? (blobToken ? "vercel-blob" : "local");
+    rawBlobAccess = process.env.BLOB_ACCESS?.trim().toLowerCase() || "private";
+    if (rawBlobAccess !== "private" && rawBlobAccess !== "public") {
+      throw new Error("Invalid BLOB_ACCESS: expected private or public");
+    }
+    rawTrustedProxyHeader = process.env.TRUSTED_PROXY_HEADER?.trim().toLowerCase();
+    if (rawTrustedProxyHeader && !/^[a-z0-9-]{1,64}$/.test(rawTrustedProxyHeader)) {
+      throw new Error("Invalid TRUSTED_PROXY_HEADER");
+    }
+    databaseSsl = resolveDatabaseSslOptions({
+      nodeEnv: process.env.NODE_ENV ?? "development",
+      databaseUrl: process.env.DATABASE_URL?.trim() || void 0,
+      ca: process.env.DATABASE_SSL_CA?.trim() || void 0,
+      cert: process.env.DATABASE_SSL_CERT?.trim() || void 0,
+      key: process.env.DATABASE_SSL_KEY?.trim() || void 0
+    });
+    maxTotalBytes = parsePositiveInt(
+      "UPLOAD_MAX_TOTAL_SIZE",
+      process.env.UPLOAD_MAX_TOTAL_SIZE,
+      32 * 1024 * 1024
+    );
+    env = {
+      nodeEnv: process.env.NODE_ENV ?? "development",
+      isProduction: process.env.NODE_ENV === "production",
+      isTest: process.env.NODE_ENV === "test",
+      /** Postgres connection string. When absent, an embedded PGlite database is used. */
+      databaseUrl: process.env.DATABASE_URL?.trim() || void 0,
+      databaseSsl,
+      /** Directory used by the embedded PGlite database (development). */
+      pgliteDir: process.env.PGLITE_DIR?.trim() || ".data/pglite",
+      appUrl: process.env.APP_URL?.trim() || "http://localhost:5173",
+      trustedProxyHeader: rawTrustedProxyHeader,
+      cronSecret: process.env.CRON_SECRET?.trim() || void 0,
+      storage: {
+        driver: storageDriver,
+        blobToken: blobToken || void 0,
+        blobAccess: rawBlobAccess,
+        localDir: process.env.LOCAL_STORAGE_DIR?.trim() || ".data/uploads",
+        publicPrefix: process.env.LOCAL_STORAGE_PUBLIC_PREFIX?.trim() || "/api/files"
+      },
+      uploads: {
+        maxFileSizeBytes: parsePositiveInt(
+          "UPLOAD_MAX_FILE_SIZE",
+          process.env.UPLOAD_MAX_FILE_SIZE,
+          8 * 1024 * 1024
+        ),
+        maxFilesPerRequest: parsePositiveInt(
+          "UPLOAD_MAX_FILES",
+          process.env.UPLOAD_MAX_FILES,
+          8
+        ),
+        maxTotalBytes,
+        maxDimension: parsePositiveInt(
+          "UPLOAD_MAX_DIMENSION",
+          process.env.UPLOAD_MAX_DIMENSION,
+          8e3
+        ),
+        allowedFormats: ["jpeg", "png", "webp", "avif"]
+      },
+      requests: {
+        maxBodyBytes: maxTotalBytes + 1024 * 1024
+      },
+      session: {
+        /** Idle timeout in seconds. */
+        idleTtlSeconds: parsePositiveInt(
+          "SESSION_IDLE_TTL",
+          process.env.SESSION_IDLE_TTL,
+          60 * 60 * 24
+        ),
+        /** Absolute timeout in seconds. */
+        absoluteTtlSeconds: parsePositiveInt(
+          "SESSION_ABSOLUTE_TTL",
+          process.env.SESSION_ABSOLUTE_TTL,
+          60 * 60 * 24 * 30
+        )
+      },
+      rateLimit: {
+        loginWindowSeconds: parsePositiveInt(
+          "LOGIN_RATE_WINDOW",
+          process.env.LOGIN_RATE_WINDOW,
+          15 * 60
+        ),
+        loginMaxAttempts: parsePositiveInt("LOGIN_RATE_MAX", process.env.LOGIN_RATE_MAX, 8),
+        contactWindowSeconds: parsePositiveInt(
+          "CONTACT_RATE_WINDOW",
+          process.env.CONTACT_RATE_WINDOW,
+          10 * 60
+        ),
+        contactMaxRequests: parsePositiveInt(
+          "CONTACT_RATE_MAX",
+          process.env.CONTACT_RATE_MAX,
+          5
+        ),
+        uploadWindowSeconds: parsePositiveInt(
+          "UPLOAD_RATE_WINDOW",
+          process.env.UPLOAD_RATE_WINDOW,
+          60
+        ),
+        uploadMaxRequests: parsePositiveInt(
+          "UPLOAD_RATE_MAX",
+          process.env.UPLOAD_RATE_MAX,
+          30
+        ),
+        messageWindowSeconds: parsePositiveInt(
+          "MESSAGE_RATE_WINDOW",
+          process.env.MESSAGE_RATE_WINDOW,
+          60
+        ),
+        messageMaxRequests: parsePositiveInt(
+          "MESSAGE_RATE_MAX",
+          process.env.MESSAGE_RATE_MAX,
+          10
+        )
+      },
+      messaging: {
+        email: {
+          provider: process.env.EMAIL_PROVIDER?.trim().toLowerCase() || "resend",
+          apiKey: process.env.EMAIL_PROVIDER_API_KEY?.trim() || void 0,
+          apiUrl: process.env.EMAIL_PROVIDER_API_URL?.trim() || "https://api.resend.com/emails",
+          from: process.env.EMAIL_FROM?.trim() || void 0,
+          webhookSecret: process.env.EMAIL_WEBHOOK_SECRET?.trim() || void 0
+        },
+        telegram: {
+          botToken: process.env.TELEGRAM_BOT_TOKEN?.trim() || void 0,
+          botUsername: process.env.TELEGRAM_BOT_USERNAME?.trim().replace(/^@/, "") || void 0,
+          webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET?.trim() || void 0,
+          apiBaseUrl: process.env.TELEGRAM_API_BASE_URL?.trim() || "https://api.telegram.org"
+        },
+        sms: {
+          provider: process.env.SMS_PROVIDER?.trim().toLowerCase() || "generic",
+          apiKey: process.env.SMS_PROVIDER_API_KEY?.trim() || void 0,
+          apiUrl: process.env.SMS_PROVIDER_API_URL?.trim() || void 0,
+          from: process.env.SMS_FROM?.trim() || void 0,
+          webhookSecret: process.env.SMS_WEBHOOK_SECRET?.trim() || void 0
+        },
+        outbox: {
+          maxAttempts: parsePositiveInt(
+            "OUTBOX_MAX_ATTEMPTS",
+            process.env.OUTBOX_MAX_ATTEMPTS,
+            5
+          ),
+          retryBaseSeconds: parsePositiveInt(
+            "OUTBOX_RETRY_BASE_SECONDS",
+            process.env.OUTBOX_RETRY_BASE_SECONDS,
+            30
+          ),
+          claimLeaseSeconds: parsePositiveInt(
+            "OUTBOX_CLAIM_LEASE_SECONDS",
+            process.env.OUTBOX_CLAIM_LEASE_SECONDS,
+            300
+          )
+        }
+      }
+    };
+    validateProductionEnv = () => {
+      if (!env.isProduction) return;
+      const missing = [];
+      if (!env.databaseUrl) missing.push("DATABASE_URL");
+      if (env.storage.driver === "vercel-blob" && !env.storage.blobToken) {
+        missing.push("BLOB_READ_WRITE_TOKEN");
+      }
+      if (env.storage.driver === "local") missing.push("STORAGE_DRIVER (local storage is not persistent in production)");
+      if (env.databaseUrl && env.databaseSsl?.rejectUnauthorized !== true) {
+        missing.push("verified DATABASE_SSL configuration");
+      }
+      if (missing.length > 0) {
+        throw new Error(
+          `Invalid production configuration. Missing: ${missing.join(", ")}`
+        );
+      }
+    };
+  }
+});
+
 // server/vercel-entry.ts
 import { getRequestListener } from "@hono/node-server";
 
 // server/app.ts
-import { Hono as Hono10 } from "hono";
+import { Hono as Hono12 } from "hono";
 
-// server/lib/db-ssl.ts
-import { readFileSync } from "node:fs";
-var loadPem = (name, value, header) => {
-  if (value.includes(header)) return value;
-  let contents;
-  try {
-    contents = readFileSync(value, "utf8");
-  } catch {
-    throw new Error(`Invalid ${name}: expected inline PEM or a readable file path`);
-  }
-  if (!contents.includes(header)) {
-    throw new Error(`Invalid ${name}: expected a PEM-encoded value`);
-  }
-  return contents;
-};
-var parseSslMode = (databaseUrl) => {
-  try {
-    return new URL(databaseUrl).searchParams.get("sslmode")?.toLowerCase() ?? "";
-  } catch {
-    throw new Error("Invalid DATABASE_URL: expected a PostgreSQL connection string");
-  }
-};
-var resolveDatabaseSslOptions = (input) => {
-  if (!input.databaseUrl) return void 0;
-  const sslMode = parseSslMode(input.databaseUrl);
-  const isProduction = input.nodeEnv === "production";
-  if (isProduction && sslMode === "disable") {
-    throw new Error("Invalid DATABASE_URL: sslmode=disable is not allowed in production");
-  }
-  if (sslMode && !["disable", "require", "verify-ca", "verify-full"].includes(sslMode)) {
-    throw new Error("Invalid DATABASE_URL: unsupported sslmode");
-  }
-  if (!isProduction && (sslMode === "disable" || sslMode === "")) return void 0;
-  if (input.cert && !input.key || !input.cert && input.key) {
-    throw new Error("Invalid DATABASE_SSL_CERT/DATABASE_SSL_KEY: both must be set together");
-  }
-  const options = { rejectUnauthorized: true };
-  if (input.ca) {
-    options.ca = loadPem("DATABASE_SSL_CA", input.ca, "-----BEGIN CERTIFICATE-----");
-  }
-  if (input.cert && input.key) {
-    options.cert = loadPem("DATABASE_SSL_CERT", input.cert, "-----BEGIN CERTIFICATE-----");
-    options.key = loadPem("DATABASE_SSL_KEY", input.key, "PRIVATE KEY-----");
-  }
-  return options;
-};
-
-// server/env.ts
-var parsePositiveInt = (name, raw, fallback) => {
-  const value = raw?.trim();
-  if (!value) return fallback;
-  if (!/^\d+$/.test(value)) {
-    throw new Error(`Invalid ${name}: expected a positive integer`);
-  }
-  const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
-    throw new Error(`Invalid ${name}: expected a positive integer`);
-  }
-  return parsed;
-};
-var blobToken = process.env.BLOB_READ_WRITE_TOKEN?.trim() || "";
-var rawStorageDriver = process.env.STORAGE_DRIVER?.trim().toLowerCase();
-if (rawStorageDriver && rawStorageDriver !== "local" && rawStorageDriver !== "vercel-blob") {
-  throw new Error("Invalid STORAGE_DRIVER: expected local or vercel-blob");
-}
-var storageDriver = rawStorageDriver ?? (blobToken ? "vercel-blob" : "local");
-var rawBlobAccess = process.env.BLOB_ACCESS?.trim().toLowerCase() || "private";
-if (rawBlobAccess !== "private" && rawBlobAccess !== "public") {
-  throw new Error("Invalid BLOB_ACCESS: expected private or public");
-}
-var rawTrustedProxyHeader = process.env.TRUSTED_PROXY_HEADER?.trim().toLowerCase();
-if (rawTrustedProxyHeader && !/^[a-z0-9-]{1,64}$/.test(rawTrustedProxyHeader)) {
-  throw new Error("Invalid TRUSTED_PROXY_HEADER");
-}
-var databaseSsl = resolveDatabaseSslOptions({
-  nodeEnv: process.env.NODE_ENV ?? "development",
-  databaseUrl: process.env.DATABASE_URL?.trim() || void 0,
-  ca: process.env.DATABASE_SSL_CA?.trim() || void 0,
-  cert: process.env.DATABASE_SSL_CERT?.trim() || void 0,
-  key: process.env.DATABASE_SSL_KEY?.trim() || void 0
-});
-var maxTotalBytes = parsePositiveInt(
-  "UPLOAD_MAX_TOTAL_SIZE",
-  process.env.UPLOAD_MAX_TOTAL_SIZE,
-  32 * 1024 * 1024
-);
-var env = {
-  nodeEnv: process.env.NODE_ENV ?? "development",
-  isProduction: process.env.NODE_ENV === "production",
-  isTest: process.env.NODE_ENV === "test",
-  /** Postgres connection string. When absent, an embedded PGlite database is used. */
-  databaseUrl: process.env.DATABASE_URL?.trim() || void 0,
-  databaseSsl,
-  /** Directory used by the embedded PGlite database (development). */
-  pgliteDir: process.env.PGLITE_DIR?.trim() || ".data/pglite",
-  appUrl: process.env.APP_URL?.trim() || "http://localhost:5173",
-  trustedProxyHeader: rawTrustedProxyHeader,
-  storage: {
-    driver: storageDriver,
-    blobToken: blobToken || void 0,
-    blobAccess: rawBlobAccess,
-    localDir: process.env.LOCAL_STORAGE_DIR?.trim() || ".data/uploads",
-    publicPrefix: process.env.LOCAL_STORAGE_PUBLIC_PREFIX?.trim() || "/api/files"
-  },
-  uploads: {
-    maxFileSizeBytes: parsePositiveInt(
-      "UPLOAD_MAX_FILE_SIZE",
-      process.env.UPLOAD_MAX_FILE_SIZE,
-      8 * 1024 * 1024
-    ),
-    maxFilesPerRequest: parsePositiveInt(
-      "UPLOAD_MAX_FILES",
-      process.env.UPLOAD_MAX_FILES,
-      8
-    ),
-    maxTotalBytes,
-    maxDimension: parsePositiveInt(
-      "UPLOAD_MAX_DIMENSION",
-      process.env.UPLOAD_MAX_DIMENSION,
-      8e3
-    ),
-    allowedFormats: ["jpeg", "png", "webp", "avif"]
-  },
-  requests: {
-    maxBodyBytes: maxTotalBytes + 1024 * 1024
-  },
-  session: {
-    /** Idle timeout in seconds. */
-    idleTtlSeconds: parsePositiveInt(
-      "SESSION_IDLE_TTL",
-      process.env.SESSION_IDLE_TTL,
-      60 * 60 * 24
-    ),
-    /** Absolute timeout in seconds. */
-    absoluteTtlSeconds: parsePositiveInt(
-      "SESSION_ABSOLUTE_TTL",
-      process.env.SESSION_ABSOLUTE_TTL,
-      60 * 60 * 24 * 30
-    )
-  },
-  rateLimit: {
-    loginWindowSeconds: parsePositiveInt(
-      "LOGIN_RATE_WINDOW",
-      process.env.LOGIN_RATE_WINDOW,
-      15 * 60
-    ),
-    loginMaxAttempts: parsePositiveInt("LOGIN_RATE_MAX", process.env.LOGIN_RATE_MAX, 8),
-    contactWindowSeconds: parsePositiveInt(
-      "CONTACT_RATE_WINDOW",
-      process.env.CONTACT_RATE_WINDOW,
-      10 * 60
-    ),
-    contactMaxRequests: parsePositiveInt(
-      "CONTACT_RATE_MAX",
-      process.env.CONTACT_RATE_MAX,
-      5
-    ),
-    uploadWindowSeconds: parsePositiveInt(
-      "UPLOAD_RATE_WINDOW",
-      process.env.UPLOAD_RATE_WINDOW,
-      60
-    ),
-    uploadMaxRequests: parsePositiveInt(
-      "UPLOAD_RATE_MAX",
-      process.env.UPLOAD_RATE_MAX,
-      30
-    )
-  }
-};
-var validateProductionEnv = () => {
-  if (!env.isProduction) return;
-  const missing = [];
-  if (!env.databaseUrl) missing.push("DATABASE_URL");
-  if (env.storage.driver === "vercel-blob" && !env.storage.blobToken) {
-    missing.push("BLOB_READ_WRITE_TOKEN");
-  }
-  if (env.storage.driver === "local") missing.push("STORAGE_DRIVER (local storage is not persistent in production)");
-  if (env.databaseUrl && env.databaseSsl?.rejectUnauthorized !== true) {
-    missing.push("verified DATABASE_SSL configuration");
-  }
-  if (missing.length > 0) {
-    throw new Error(
-      `Invalid production configuration. Missing: ${missing.join(", ")}`
-    );
-  }
-};
+// server/db/index.ts
+init_env();
 
 // server/db/migrations.ts
 var migrations = [
@@ -377,6 +451,238 @@ var migrations = [
       );
       create index if not exists audit_logs_created_idx on audit_logs(created_at desc);
     `
+  },
+  {
+    id: "0002_conversation_crm",
+    sql: `
+      create table if not exists conversations (
+        id uuid primary key,
+        subject text not null default 'Website enquiry',
+        status text not null default 'open' check (status in ('open','pending','archived')),
+        channel text not null default 'web' check (channel in ('web','email','telegram','sms')),
+        visitor_name text not null default 'Visitor',
+        visitor_email text,
+        visitor_phone text,
+        visitor_ip text,
+        telegram_chat_id text,
+        telegram_status text not null default 'not_connected' check (telegram_status in ('not_connected','pending','connected','expired')),
+        sms_consent_at timestamptz,
+        sms_consent_source text,
+        unread boolean not null default true,
+        legacy_message_id uuid unique references messages(id) on delete set null,
+        last_message_at timestamptz not null default now(),
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now()
+      );
+      create index if not exists conversations_status_idx on conversations(status);
+      create index if not exists conversations_channel_idx on conversations(channel);
+      create index if not exists conversations_last_message_idx on conversations(last_message_at desc);
+      create index if not exists conversations_unread_idx on conversations(unread) where unread = true;
+      create index if not exists conversations_email_idx on conversations(lower(visitor_email));
+
+      create table if not exists chat_messages (
+        id uuid primary key,
+        conversation_id uuid not null references conversations(id) on delete cascade,
+        direction text not null check (direction in ('inbound','outbound','system')),
+        sender_type text not null check (sender_type in ('visitor','admin','system','provider')),
+        sender_id text,
+        sender_name text,
+        body text not null,
+        channel text not null default 'web' check (channel in ('web','email','telegram','sms','system')),
+        provider text,
+        provider_message_id text,
+        delivery_status text not null default 'sent' check (delivery_status in ('pending','sent','delivered','failed','bounced')),
+        delivery_error text,
+        idempotency_key text unique,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now()
+      );
+      create index if not exists chat_messages_conversation_idx on chat_messages(conversation_id, created_at);
+      create index if not exists chat_messages_provider_id_idx on chat_messages(provider_message_id);
+
+      create table if not exists conversation_participants (
+        id uuid primary key,
+        conversation_id uuid not null references conversations(id) on delete cascade,
+        participant_type text not null check (participant_type in ('visitor','admin')),
+        participant_id text not null,
+        last_read_at timestamptz,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now(),
+        unique (conversation_id, participant_type, participant_id)
+      );
+      create index if not exists conversation_participants_conversation_idx on conversation_participants(conversation_id);
+
+      create table if not exists conversation_notes (
+        id uuid primary key,
+        conversation_id uuid not null references conversations(id) on delete cascade,
+        admin_id uuid references admins(id) on delete set null,
+        admin_email text,
+        body text not null,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now()
+      );
+      create index if not exists conversation_notes_conversation_idx on conversation_notes(conversation_id, created_at desc);
+
+      create table if not exists message_deliveries (
+        id uuid primary key,
+        message_id uuid not null references chat_messages(id) on delete cascade,
+        channel text not null check (channel in ('email','telegram','sms')),
+        provider text not null,
+        provider_message_id text,
+        status text not null default 'pending' check (status in ('pending','sent','delivered','failed','bounced')),
+        attempt integer not null default 1,
+        provider_response jsonb,
+        error text,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now()
+      );
+      create index if not exists message_deliveries_message_idx on message_deliveries(message_id, created_at desc);
+
+      create table if not exists message_attachments (
+        id uuid primary key,
+        message_id uuid not null references chat_messages(id) on delete cascade,
+        media_id uuid references media(id) on delete set null,
+        storage_key text,
+        filename text not null,
+        mime_type text not null,
+        size_bytes integer not null,
+        created_at timestamptz not null default now()
+      );
+      create index if not exists message_attachments_message_idx on message_attachments(message_id);
+
+      create table if not exists telegram_connections (
+        id uuid primary key,
+        conversation_id uuid references conversations(id) on delete set null,
+        visitor_email text,
+        token_hash text not null unique,
+        chat_id text unique,
+        status text not null default 'pending' check (status in ('pending','connected','expired')),
+        expires_at timestamptz not null,
+        created_at timestamptz not null default now(),
+        connected_at timestamptz,
+        used_at timestamptz
+      );
+      create index if not exists telegram_connections_conversation_idx on telegram_connections(conversation_id);
+
+      create table if not exists message_outbox (
+        id uuid primary key,
+        message_id uuid not null references chat_messages(id) on delete cascade,
+        channel text not null check (channel in ('email','telegram','sms')),
+        provider text not null,
+        payload jsonb not null default '{}'::jsonb,
+        status text not null default 'pending' check (status in ('pending','processing','sent','failed','dead')),
+        attempts integer not null default 0,
+        next_attempt_at timestamptz not null default now(),
+        idempotency_key text not null unique,
+        provider_message_id text,
+        last_error text,
+        created_at timestamptz not null default now(),
+        updated_at timestamptz not null default now()
+      );
+      create index if not exists message_outbox_due_idx on message_outbox(status, next_attempt_at);
+      create index if not exists message_outbox_message_idx on message_outbox(message_id);
+
+      create table if not exists provider_webhook_events (
+        id text primary key,
+        provider text not null,
+        event_type text not null,
+        payload jsonb not null default '{}'::jsonb,
+        created_at timestamptz not null default now()
+      );
+
+      create table if not exists integration_status (
+        provider text primary key,
+        last_check_at timestamptz,
+        last_success_at timestamptz,
+        last_error text,
+        metadata jsonb not null default '{}'::jsonb,
+        updated_at timestamptz not null default now()
+      );
+
+      insert into conversations (
+        id, subject, status, channel, visitor_name, visitor_email, visitor_ip,
+        unread, legacy_message_id, last_message_at, created_at, updated_at
+      )
+      select
+        md5('conversation:' || m.id::text)::uuid,
+        m.subject,
+        case when m.status = 'archived' then 'archived' else 'open' end,
+        'web',
+        m.name,
+        m.email,
+        m.ip,
+        m.status = 'unread',
+        m.id,
+        m.created_at,
+        m.created_at,
+        m.updated_at
+      from messages m
+      where not exists (
+        select 1 from conversations c where c.legacy_message_id = m.id
+      );
+
+      insert into chat_messages (
+        id, conversation_id, direction, sender_type, sender_name, body, channel,
+        delivery_status, idempotency_key, created_at, updated_at
+      )
+      select
+        md5('chat-message:' || m.id::text)::uuid,
+        md5('conversation:' || m.id::text)::uuid,
+        'inbound',
+        'visitor',
+        m.name,
+        m.body,
+        'web',
+        'sent',
+        'legacy:' || m.id::text,
+        m.created_at,
+        m.updated_at
+      from messages m
+      where not exists (
+        select 1 from chat_messages cm where cm.idempotency_key = 'legacy:' || m.id::text
+      );
+
+      insert into conversation_participants (
+        id, conversation_id, participant_type, participant_id, last_read_at
+      )
+      select
+        md5('participant:' || m.id::text)::uuid,
+        md5('conversation:' || m.id::text)::uuid,
+        'visitor',
+        lower(m.email),
+        case when m.status = 'read' then m.updated_at else null end
+      from messages m
+      where not exists (
+        select 1 from conversation_participants p
+        where p.conversation_id = md5('conversation:' || m.id::text)::uuid
+          and p.participant_type = 'visitor'
+          and p.participant_id = lower(m.email)
+      );
+    `
+  },
+  {
+    id: "0003_outbox_claim",
+    sql: `
+      alter table message_outbox add column if not exists processing_started_at timestamptz;
+      create index if not exists message_outbox_claim_idx
+        on message_outbox(status, next_attempt_at, processing_started_at);
+
+      update projects
+      set cover_url = replace(replace(replace(replace(
+            coalesce(cover_url, ''),
+            '/images/project-ph-1.jpeg', '/images/project-ph-1.avif'),
+            '/images/project-ph-2.jpeg', '/images/project-ph-2.avif'),
+            '/images/project-ph-3.jpeg', '/images/project-ph-3.avif'),
+            '/images/project-ph-4.jpeg', '/images/project-ph-4.avif'),
+          gallery = replace(replace(replace(replace(
+            gallery::text,
+            '/images/project-ph-1.jpeg', '/images/project-ph-1.avif'),
+            '/images/project-ph-2.jpeg', '/images/project-ph-2.avif'),
+            '/images/project-ph-3.jpeg', '/images/project-ph-3.avif'),
+            '/images/project-ph-4.jpeg', '/images/project-ph-4.avif')::jsonb
+      where cover_url like '/images/project-ph-%.jpeg'
+         or gallery::text like '%/images/project-ph-%.jpeg%';
+    `
   }
 ];
 
@@ -536,6 +842,9 @@ var ensureDatabase = (onReady) => {
   return readyPromise;
 };
 
+// server/app.ts
+init_env();
+
 // server/lib/errors.ts
 var AppError = class extends Error {
   status;
@@ -556,6 +865,7 @@ var notFound = (message = "Resource not found") => new AppError(404, "not_found"
 var payloadTooLarge = (message = "Payload too large") => new AppError(413, "payload_too_large", message);
 
 // server/lib/http.ts
+init_env();
 var normalizeIp = (value) => {
   const first = value.split(",")[0]?.trim() ?? "";
   if (!first) return null;
@@ -579,11 +889,13 @@ var getClientIp = (c) => {
 };
 
 // server/middleware/auth.ts
+init_env();
 import { timingSafeEqual } from "node:crypto";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 
 // server/services/auth.service.ts
 import { randomBytes, randomUUID } from "node:crypto";
+init_env();
 
 // server/services/password.ts
 import { Algorithm, hash as hash2, verify } from "@node-rs/argon2";
@@ -14471,6 +14783,18 @@ var revokeOtherSessions = async (adminId, keepSessionId) => {
     [adminId, keepSessionId]
   );
 };
+var rotateSessionCsrf = async (sessionId) => {
+  const db = await getDb();
+  const csrfToken = randomBytes(32).toString("base64url");
+  const rows = await db.query(
+    `update sessions
+     set csrf_token = $2, last_seen_at = now()
+     where id = $1 and revoked_at is null
+     returning csrf_token`,
+    [sessionId, csrfToken]
+  );
+  return rows[0]?.csrf_token ?? csrfToken;
+};
 var listSessions = async (adminId, currentSessionId) => {
   const db = await getDb();
   const rows = await db.query(
@@ -14574,6 +14898,7 @@ var logoutCurrentSession = async (sessionId, adminId, c) => {
 };
 
 // server/middleware/body-limit.ts
+init_env();
 var tooLargeRequests = /* @__PURE__ */ new WeakSet();
 var isBodyTooLarge = (c) => tooLargeRequests.has(c);
 var createBodyLimitMiddleware = (maxBytes) => {
@@ -14618,6 +14943,7 @@ var createBodyLimitMiddleware = (maxBytes) => {
 var bodyLimitMiddleware = createBodyLimitMiddleware(env.requests.maxBodyBytes);
 
 // server/middleware/security.ts
+init_env();
 import { cors } from "hono/cors";
 var allowedOrigins = new Set(
   [
@@ -14811,8 +15137,8 @@ var defaultProjects = [
     title: "Full Stack Music App",
     summary: "A music streaming experience with playlists, search and playback.",
     description: "A full-stack music application featuring authentication, playlists, search and audio playback. Built with React on the frontend and Node/Express with MongoDB on the backend.",
-    coverUrl: "/images/project-ph-1.jpeg",
-    gallery: ["/images/project-ph-1.jpeg"],
+    coverUrl: "/images/project-ph-1.avif",
+    gallery: ["/images/project-ph-1.avif"],
     category: "Web App",
     tags: ["React", "Node.js", "MongoDB"],
     repoUrl: "https://github.com/avazbek175",
@@ -14826,8 +15152,8 @@ var defaultProjects = [
     title: "Developer Portfolio",
     summary: "A fast, accessible portfolio with a custom admin CMS.",
     description: "A personal portfolio built with React, TypeScript, Vite and Tailwind CSS, including a full content management system with authentication and a media library.",
-    coverUrl: "/images/project-ph-2.jpeg",
-    gallery: ["/images/project-ph-2.jpeg"],
+    coverUrl: "/images/project-ph-2.avif",
+    gallery: ["/images/project-ph-2.avif"],
     category: "Website",
     tags: ["React", "TypeScript", "Tailwind CSS"],
     repoUrl: "https://github.com/avazbek175/My-Portifolio",
@@ -14841,8 +15167,8 @@ var defaultProjects = [
     title: "Analytics Dashboard UI",
     summary: "A modern analytics dashboard with charts and dark mode.",
     description: "A responsive analytics dashboard interface with data visualisation, filters and a polished dark theme.",
-    coverUrl: "/images/project-ph-3.jpeg",
-    gallery: ["/images/project-ph-3.jpeg"],
+    coverUrl: "/images/project-ph-3.avif",
+    gallery: ["/images/project-ph-3.avif"],
     category: "UI Kit",
     tags: ["React", "Tailwind CSS"],
     repoUrl: null,
@@ -14856,8 +15182,8 @@ var defaultProjects = [
     title: "E-commerce Storefront",
     summary: "A product catalogue with cart and checkout flow.",
     description: "An e-commerce storefront with product listings, cart, and a responsive checkout flow.",
-    coverUrl: "/images/project-ph-4.jpeg",
-    gallery: ["/images/project-ph-4.jpeg"],
+    coverUrl: "/images/project-ph-4.avif",
+    gallery: ["/images/project-ph-4.avif"],
     category: "E-commerce",
     tags: ["React", "Express.js"],
     repoUrl: null,
@@ -15059,6 +15385,7 @@ auditRoutes.get("/", async (c) => {
 
 // server/routes/auth.ts
 import { Hono as Hono2 } from "hono";
+init_env();
 
 // server/services/rateLimit.service.ts
 var WINDOW = (seconds) => `${seconds}`;
@@ -15171,6 +15498,7 @@ authRoutes.post("/password", requireAdmin, async (c) => {
     newPassword: payload.newPassword
   });
   await revokeOtherSessions(session.admin.id, session.sessionId);
+  const csrfToken = await rotateSessionCsrf(session.sessionId);
   await recordAudit({
     adminId: session.admin.id,
     adminEmail: session.admin.email,
@@ -15179,7 +15507,7 @@ authRoutes.post("/password", requireAdmin, async (c) => {
     entityId: session.admin.id,
     ip: getClientIp(c)
   });
-  return c.json({ ok: true });
+  return c.json({ ok: true, csrfToken });
 });
 authRoutes.patch("/profile", requireAdmin, async (c) => {
   const session = c.get("session");
@@ -15626,7 +15954,7 @@ var updateSetting = async (key, value) => {
 
 // server/routes/content.ts
 var reorderSchema = external_exports.object({ ids: external_exports.array(external_exports.string().uuid()).max(500) });
-var collectionRoutes = (name, collection, createSchema, updateSchema) => {
+var collectionRoutes = (name, collection, createSchema, updateSchema2) => {
   const router = new Hono3();
   const audit = async (c, action, entityId) => {
     const session = c.get("session");
@@ -15655,7 +15983,7 @@ var collectionRoutes = (name, collection, createSchema, updateSchema) => {
     return c.json(item, 201);
   });
   router.put("/:id", async (c) => {
-    const payload = await parseJson(c, updateSchema);
+    const payload = await parseJson(c, updateSchema2);
     const item = await collection.update(c.req.param("id"), payload);
     await audit(c, "updated", item.id);
     return c.json(item);
@@ -15722,96 +16050,977 @@ contentRoutes.route(
   collectionRoutes("service", servicesCollection, serviceSchema, serviceUpdateSchema)
 );
 
-// server/routes/dashboard.ts
+// server/routes/conversations.ts
 import { Hono as Hono4 } from "hono";
+init_env();
 
-// server/services/dashboard.service.ts
-var getDashboardStats = async () => {
+// server/lib/webhooks.ts
+import { createHash as createHash2, createHmac, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+var safeEqual = (left, right) => {
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  if (a.length !== b.length) return false;
+  return timingSafeEqual2(a, b);
+};
+var hashToken = (token) => createHash2("sha256").update(token).digest("hex");
+var verifyHmacSignature = ({
+  secret,
+  body,
+  signature,
+  algorithm = "sha256"
+}) => {
+  if (!secret || !signature) return false;
+  const expected = createHmac(algorithm, secret).update(body).digest("hex");
+  const normalized = signature.trim().replace(/^sha256=/i, "").replace(/^sha512=/i, "");
+  return safeEqual(expected.toLowerCase(), normalized.toLowerCase());
+};
+var verifySharedSecret = (expected, provided) => {
+  if (!expected || !provided) return false;
+  return safeEqual(expected, provided);
+};
+
+// server/services/conversations.service.ts
+import { randomBytes as randomBytes2, randomUUID as randomUUID3 } from "node:crypto";
+
+// server/services/messaging.ts
+init_env();
+var safeError = (value) => {
+  const text = value instanceof Error ? value.message : String(value);
+  return text.replace(/\s+/g, " ").slice(0, 300);
+};
+var postJson = async (url2, headers, body, fetchImpl) => {
+  const response = await fetchImpl(url2, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...headers },
+    body: JSON.stringify(body)
+  });
+  const text = await response.text();
+  let data = {};
+  if (text) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === "object") data = parsed;
+    } catch {
+      data = { message: text.slice(0, 200) };
+    }
+  }
+  return { ok: response.ok, status: response.status, data };
+};
+var providerId = (data) => {
+  for (const key of ["id", "message_id", "sid", "MessageSid"]) {
+    const value = data[key];
+    if (typeof value === "string" || typeof value === "number") return String(value);
+  }
+  const result = data.result;
+  if (result && typeof result === "object") {
+    const value = result.message_id;
+    if (typeof value === "string" || typeof value === "number") return String(value);
+  }
+  return null;
+};
+var unavailable = (message) => Promise.resolve({ ok: false, error: message, unavailable: true });
+var createEmailAdapter = (fetchImpl) => ({
+  name: env.messaging.email.provider,
+  send: async (input) => {
+    const { apiKey, from, apiUrl } = env.messaging.email;
+    if (!apiKey || !from) return unavailable("Email provider is not configured");
+    try {
+      const response = await postJson(
+        apiUrl,
+        {
+          authorization: `Bearer ${apiKey}`,
+          "x-idempotency-key": input.idempotencyKey
+        },
+        {
+          from,
+          to: input.to,
+          subject: input.subject || "Portfolio enquiry reply",
+          text: input.body
+        },
+        fetchImpl
+      );
+      if (!response.ok) {
+        return { ok: false, error: safeError(response.data.message ?? `Provider returned ${response.status}`) };
+      }
+      return { ok: true, providerMessageId: providerId(response.data) };
+    } catch (cause) {
+      return { ok: false, error: safeError(cause) };
+    }
+  }
+});
+var createTelegramAdapter = (fetchImpl) => ({
+  name: "telegram",
+  send: async (input) => {
+    const { botToken, apiBaseUrl } = env.messaging.telegram;
+    if (!botToken || !input.to) return unavailable("Telegram bot or chat is not connected");
+    try {
+      const response = await postJson(
+        `${apiBaseUrl}/bot${botToken}/sendMessage`,
+        { "x-idempotency-key": input.idempotencyKey },
+        { chat_id: input.to, text: input.body.slice(0, 4096) },
+        fetchImpl
+      );
+      if (!response.ok) {
+        const description = response.data.description;
+        return { ok: false, error: safeError(description ?? `Telegram returned ${response.status}`) };
+      }
+      return { ok: true, providerMessageId: providerId(response.data) };
+    } catch (cause) {
+      return { ok: false, error: safeError(cause) };
+    }
+  }
+});
+var createSmsAdapter = (fetchImpl) => ({
+  name: env.messaging.sms.provider,
+  send: async (input) => {
+    const { apiKey, apiUrl, from } = env.messaging.sms;
+    if (!apiKey || !apiUrl || !from) return unavailable("SMS provider is not configured");
+    try {
+      const response = await postJson(
+        apiUrl,
+        {
+          authorization: `Bearer ${apiKey}`,
+          "x-idempotency-key": input.idempotencyKey
+        },
+        { from, to: input.to, text: input.body.slice(0, 1600), clientReference: input.idempotencyKey },
+        fetchImpl
+      );
+      if (!response.ok) {
+        return { ok: false, error: safeError(response.data.message ?? `Provider returned ${response.status}`) };
+      }
+      return { ok: true, providerMessageId: providerId(response.data) };
+    } catch (cause) {
+      return { ok: false, error: safeError(cause) };
+    }
+  }
+});
+var getAdapter = (channel, overrides = {}, fetchImpl = fetch) => {
+  if (overrides[channel]) return overrides[channel];
+  if (channel === "email") return createEmailAdapter(fetchImpl);
+  if (channel === "telegram") return createTelegramAdapter(fetchImpl);
+  return createSmsAdapter(fetchImpl);
+};
+var missingFor = (provider) => {
+  if (provider === "email") {
+    return [
+      ...env.messaging.email.apiKey ? [] : ["EMAIL_PROVIDER_API_KEY"],
+      ...env.messaging.email.from ? [] : ["EMAIL_FROM"]
+    ];
+  }
+  if (provider === "telegram") {
+    return [
+      ...env.messaging.telegram.botToken ? [] : ["TELEGRAM_BOT_TOKEN"],
+      ...env.messaging.telegram.botUsername ? [] : ["TELEGRAM_BOT_USERNAME"]
+    ];
+  }
+  return [
+    ...env.messaging.sms.apiKey ? [] : ["SMS_PROVIDER_API_KEY"],
+    ...env.messaging.sms.apiUrl ? [] : ["SMS_PROVIDER_API_URL"],
+    ...env.messaging.sms.from ? [] : ["SMS_FROM"]
+  ];
+};
+var isChannelConfigured = (provider) => missingFor(provider).length === 0;
+var webhookConfigured = (provider) => {
+  if (provider === "email") return Boolean(env.messaging.email.webhookSecret);
+  if (provider === "telegram") return Boolean(env.messaging.telegram.webhookSecret);
+  return Boolean(env.messaging.sms.webhookSecret);
+};
+var getIntegrationStatuses = async () => {
   const db = await getDb();
-  const projectRows = await db.query(
-    `select
-       count(*)::text as total,
-       count(*) filter (where status = 'published')::text as published,
-       count(*) filter (where status = 'draft')::text as draft,
-       count(*) filter (where featured)::text as featured
-     from projects`
+  const rows = await db.query("select provider, last_check_at, last_success_at, last_error from integration_status");
+  const byProvider = new Map(rows.map((row) => [row.provider, row]));
+  return ["email", "telegram", "sms"].map((provider) => {
+    const row = byProvider.get(provider);
+    const missing = missingFor(provider);
+    return {
+      provider,
+      configured: missing.length === 0,
+      webhookConfigured: webhookConfigured(provider),
+      missing,
+      lastCheckAt: row?.last_check_at ?? null,
+      lastSuccessAt: row?.last_success_at ?? null,
+      lastError: row?.last_error ?? null
+    };
+  });
+};
+var setIntegrationResult = async (provider, success2, error48, db) => {
+  const client = db ?? await getDb();
+  await client.query(
+    `insert into integration_status
+       (provider, last_check_at, last_success_at, last_error, updated_at)
+     values ($1, now(), case when $2 then now() else null end, $3, now())
+     on conflict (provider) do update set
+       last_check_at = now(),
+       last_success_at = case when $2 then now() else integration_status.last_success_at end,
+       last_error = case when $2 then null else $3 end,
+       updated_at = now()`,
+    [provider, success2, error48 ? safeError(error48) : null]
   );
-  const mediaRows = await db.query(
-    "select count(*)::text as total, coalesce(sum(size_bytes),0)::text as total_bytes from media"
+};
+var claimNextOutboxRow = async (db, leaseSeconds) => {
+  const due = `(status = 'pending' or (status = 'processing' and (processing_started_at is null or processing_started_at < now() - ($1 * interval '1 second'))))`;
+  return db.query(
+    `update message_outbox
+     set status = 'processing', processing_started_at = now(), updated_at = now()
+     where id = (
+       select o.id
+       from message_outbox o
+       where (o.status = 'pending' or (o.status = 'processing' and (o.processing_started_at is null or o.processing_started_at < now() - ($1 * interval '1 second'))))
+         and o.next_attempt_at <= now()
+       order by o.next_attempt_at
+       limit 1
+     )
+     and ${due}
+     returning id, message_id, channel, provider, payload, attempts, idempotency_key`,
+    [leaseSeconds]
   );
-  const messageRows = await db.query(
-    "select count(*)::text as total, count(*) filter (where status = 'unread')::text as unread from messages"
+};
+var processOutbox = async (limit = 20, overrides = {}, fetchImpl = fetch) => {
+  const db = await getDb();
+  const batchSize = Math.min(Math.max(limit, 1), 100);
+  const rows = [];
+  while (rows.length < batchSize) {
+    const claimed = await claimNextOutboxRow(db, env.messaging.outbox.claimLeaseSeconds);
+    const row = claimed[0];
+    if (!row) break;
+    rows.push(row);
+  }
+  const result = { processed: 0, succeeded: 0, failed: 0 };
+  for (const row of rows) {
+    result.processed += 1;
+    const adapter = getAdapter(row.channel, overrides, fetchImpl);
+    let sendResult;
+    try {
+      sendResult = await adapter.send({
+        to: String(row.payload.to ?? ""),
+        subject: typeof row.payload.subject === "string" ? row.payload.subject : void 0,
+        body: String(row.payload.body ?? ""),
+        idempotencyKey: row.idempotency_key
+      });
+    } catch (cause) {
+      sendResult = { ok: false, error: safeError(cause) };
+    }
+    if (sendResult.ok) {
+      await db.query(
+        `update message_outbox
+         set status = 'sent', provider_message_id = $2, last_error = null,
+             processing_started_at = null, updated_at = now()
+         where id = $1`,
+        [row.id, sendResult.providerMessageId]
+      );
+      await db.query(
+        `update chat_messages
+         set delivery_status = 'sent', provider_message_id = $2, delivery_error = null, updated_at = now()
+         where id = $1`,
+        [row.message_id, sendResult.providerMessageId]
+      );
+      await db.query(
+        `update message_deliveries
+         set status = 'sent', provider_message_id = $2, updated_at = now()
+         where message_id = $1 and status = 'pending'`,
+        [row.message_id, sendResult.providerMessageId]
+      );
+      await setIntegrationResult(row.channel, true, void 0, db);
+      result.succeeded += 1;
+      continue;
+    }
+    const attempts = row.attempts + 1;
+    const exhausted = attempts >= env.messaging.outbox.maxAttempts || sendResult.unavailable === true;
+    const delay = env.messaging.outbox.retryBaseSeconds * 2 ** Math.max(0, attempts - 1);
+    await db.query(
+      `update message_outbox
+        set status = $2, attempts = $3, next_attempt_at = now() + ($4 * interval '1 second'),
+            last_error = $5, processing_started_at = null, updated_at = now()
+        where id = $1`,
+      [row.id, exhausted ? "dead" : "pending", attempts, delay, sendResult.error]
+    );
+    await db.query(
+      `update chat_messages
+       set delivery_status = 'failed', delivery_error = $2, updated_at = now()
+       where id = $1`,
+      [row.message_id, sendResult.error]
+    );
+    await db.query(
+      `update message_deliveries
+       set status = 'failed', error = $2, attempt = $3, updated_at = now()
+       where message_id = $1 and status = 'pending'`,
+      [row.message_id, sendResult.error, attempts]
+    );
+    await setIntegrationResult(row.channel, false, sendResult.error, db);
+    await recordAudit({
+      action: "messaging.outbox.failed",
+      entityType: "outbox",
+      entityId: row.id,
+      metadata: { channel: row.channel, attempts, error: sendResult.error }
+    }, db);
+    result.failed += 1;
+  }
+  return result;
+};
+var recordProviderEvent = async (input) => {
+  const db = await getDb();
+  const rows = await db.query(
+    `insert into provider_webhook_events (id, provider, event_type, payload)
+     values ($1, $2, $3, $4::jsonb)
+     on conflict (id) do nothing
+     returning id`,
+    [input.id, input.provider, input.eventType, json(input.payload)]
   );
-  const recentRows = await db.query(
-    `select id, title, status, updated_at
-     from projects
-     order by updated_at desc
-     limit 5`
+  return rows.length > 0;
+};
+var DELIVERY_EVENTS = {
+  email: {
+    delivered: "delivered",
+    delivery: "delivered",
+    bounce: "bounced",
+    bounced: "bounced",
+    complaint: "failed",
+    failed: "failed"
+  },
+  sms: {
+    delivered: "delivered",
+    delivery: "delivered",
+    failed: "failed",
+    undelivered: "failed"
+  }
+};
+var applyProviderDeliveryEvent = async (input) => {
+  const status = DELIVERY_EVENTS[input.provider]?.[input.eventType.toLowerCase()];
+  if (!status || !input.providerMessageId) return false;
+  const db = await getDb();
+  const rows = await db.query(
+    `update message_deliveries set status = $2, updated_at = now()
+     where provider_message_id = $1 returning message_id`,
+    [input.providerMessageId, status]
   );
-  const recentMessageRows = await db.query(
-    `select id, name, subject, status, created_at
-     from messages
-     order by created_at desc
-     limit 5`
+  if (rows.length === 0) return false;
+  await db.query(
+    `update chat_messages set delivery_status = $2, updated_at = now()
+     where id = $1`,
+    [rows[0].message_id, status]
   );
-  const recentMediaRows = await db.query(
-    `select id, filename, url, created_at
-     from media
-     order by created_at desc
-     limit 6`
+  await setIntegrationResult(input.provider, status !== "failed");
+  return true;
+};
+
+// server/services/conversations.service.ts
+var isUniqueViolation = (error48) => typeof error48 === "object" && error48 !== null && "code" in error48 && error48.code === "23505";
+var mapSummary = (row) => ({
+  id: row.id,
+  subject: row.subject,
+  status: row.status,
+  channel: row.channel,
+  visitorName: row.visitor_name,
+  visitorEmail: row.visitor_email,
+  unread: row.unread,
+  lastMessage: row.last_message_body ?? "",
+  lastMessageAt: row.last_message_body ? row.last_message_at : row.created_at,
+  lastMessageDirection: row.last_message_direction,
+  lastDeliveryStatus: row.last_delivery_status,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at
+});
+var conversationSelect = `
+  select c.*,
+    (select body from chat_messages m where m.conversation_id = c.id order by m.created_at desc limit 1) as last_message_body,
+    (select direction from chat_messages m where m.conversation_id = c.id order by m.created_at desc limit 1) as last_message_direction,
+    (select delivery_status from chat_messages m where m.conversation_id = c.id order by m.created_at desc limit 1) as last_delivery_status
+  from conversations c
+`;
+var listConversations = async (options) => {
+  const db = await getDb();
+  const conditions = [];
+  const params = [];
+  if (options.status) {
+    params.push(options.status);
+    conditions.push(`c.status = $${params.length}`);
+  }
+  if (options.channel) {
+    params.push(options.channel);
+    conditions.push(`c.channel = $${params.length}`);
+  }
+  if (options.unread !== void 0) {
+    params.push(options.unread);
+    conditions.push(`c.unread = $${params.length}`);
+  }
+  if (options.search) {
+    params.push(`%${options.search.toLowerCase()}%`);
+    const index = params.length;
+    conditions.push(`(
+      lower(c.subject) like $${index}
+      or lower(c.visitor_name) like $${index}
+      or lower(coalesce(c.visitor_email,'')) like $${index}
+      or exists (
+        select 1 from chat_messages sm
+        where sm.conversation_id = c.id and lower(sm.body) like $${index}
+      )
+    )`);
+  }
+  const where = conditions.length ? `where ${conditions.join(" and ")}` : "";
+  const countRows = await db.query(
+    `select count(*)::text as count from conversations c ${where}`,
+    params
   );
-  const projects = projectRows[0];
-  const media = mediaRows[0];
-  const messages = messageRows[0];
+  const page = Math.max(1, options.page ?? 1);
+  const pageSize = Math.min(100, Math.max(1, options.pageSize ?? 20));
+  params.push(pageSize);
+  const limitIndex = params.length;
+  params.push((page - 1) * pageSize);
+  const offsetIndex = params.length;
+  const rows = await db.query(
+    `${conversationSelect} ${where}
+     order by c.last_message_at desc, c.created_at desc
+     limit $${limitIndex} offset $${offsetIndex}`,
+    params
+  );
   return {
-    projects: {
-      total: Number(projects?.total ?? 0),
-      published: Number(projects?.published ?? 0),
-      draft: Number(projects?.draft ?? 0),
-      featured: Number(projects?.featured ?? 0)
-    },
-    media: {
-      total: Number(media?.total ?? 0),
-      totalBytes: Number(media?.total_bytes ?? 0)
-    },
-    messages: {
-      total: Number(messages?.total ?? 0),
-      unread: Number(messages?.unread ?? 0)
-    },
-    recentProjects: recentRows.map((row) => ({
-      id: row.id,
-      title: row.title,
-      status: row.status,
-      updatedAt: row.updated_at
-    })),
-    recentMessages: recentMessageRows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      subject: row.subject,
-      status: row.status,
-      createdAt: row.created_at
-    })),
-    recentMedia: recentMediaRows.map((row) => ({
+    items: rows.map(mapSummary),
+    total: Number(countRows[0]?.count ?? 0),
+    page,
+    pageSize
+  };
+};
+var loadAttachments = async (db, conversationId) => {
+  const rows = await db.query(
+    `select a.id, a.message_id, a.filename, a.mime_type, a.size_bytes
+     from message_attachments a
+     join chat_messages m on m.id = a.message_id
+     where m.conversation_id = $1
+     order by a.created_at`,
+    [conversationId]
+  );
+  const map2 = /* @__PURE__ */ new Map();
+  for (const row of rows) {
+    const list = map2.get(row.message_id) ?? [];
+    list.push({
       id: row.id,
       filename: row.filename,
-      url: row.url,
-      createdAt: row.created_at
+      mimeType: row.mime_type,
+      sizeBytes: row.size_bytes
+    });
+    map2.set(row.message_id, list);
+  }
+  return map2;
+};
+var getConversation = async (id) => {
+  const db = await getDb();
+  const rows = await db.query(`${conversationSelect} where c.id = $1`, [id]);
+  const row = rows[0];
+  if (!row) return null;
+  const messageRows = await db.query(
+    "select * from chat_messages where conversation_id = $1 order by created_at asc",
+    [id]
+  );
+  const noteRows = await db.query(
+    "select id, admin_email, body, created_at from conversation_notes where conversation_id = $1 order by created_at desc",
+    [id]
+  );
+  const attachments = await loadAttachments(db, id);
+  return {
+    ...mapSummary(row),
+    visitorPhone: row.visitor_phone,
+    visitorIp: row.visitor_ip,
+    telegramStatus: row.telegram_status,
+    telegramChatId: row.telegram_chat_id,
+    smsConsentAt: row.sms_consent_at,
+    smsConsentSource: row.sms_consent_source,
+    messages: messageRows.map((message) => ({
+      id: message.id,
+      conversationId: message.conversation_id,
+      direction: message.direction,
+      senderType: message.sender_type,
+      senderName: message.sender_name,
+      body: message.body,
+      channel: message.channel,
+      provider: message.provider,
+      deliveryStatus: message.delivery_status,
+      deliveryError: message.delivery_error,
+      createdAt: message.created_at,
+      attachments: attachments.get(message.id) ?? []
+    })),
+    notes: noteRows.map((note) => ({
+      id: note.id,
+      adminEmail: note.admin_email,
+      body: note.body,
+      createdAt: note.created_at
     }))
   };
 };
+var createContactConversation = async (input) => {
+  const db = await getDb();
+  const findExisting = () => db.query(
+    `select cm.id, cm.conversation_id, c.legacy_message_id
+       from chat_messages cm
+       join conversations c on c.id = cm.conversation_id
+       where cm.idempotency_key = $1
+       limit 1`,
+    [input.idempotencyKey]
+  );
+  const existing = await findExisting();
+  if (existing[0]) {
+    return {
+      conversationId: existing[0].conversation_id,
+      messageId: existing[0].id,
+      duplicate: true
+    };
+  }
+  try {
+    return await db.transaction(async (tx) => {
+      const messageId = randomUUID3();
+      const conversationId = randomUUID3();
+      const chatMessageId = randomUUID3();
+      await tx.query(
+        `insert into messages (id, name, email, subject, body, ip)
+         values ($1,$2,$3,$4,$5,$6)`,
+        [messageId, input.name, input.email, input.subject, input.body, input.ip]
+      );
+      await tx.query(
+        `insert into conversations (
+           id, subject, channel, visitor_name, visitor_email, visitor_phone, visitor_ip,
+           sms_consent_at, sms_consent_source, unread, legacy_message_id, last_message_at
+         )
+         values ($1,$2,'web',$3,$4,$5,$6,$7,$8,true,$9,now())`,
+        [
+          conversationId,
+          input.subject,
+          input.name,
+          input.email,
+          input.phone ?? null,
+          input.ip,
+          input.smsConsent ? (/* @__PURE__ */ new Date()).toISOString() : null,
+          input.smsConsent ? "contact_form" : null,
+          messageId
+        ]
+      );
+      await tx.query(
+        `insert into chat_messages (
+           id, conversation_id, direction, sender_type, sender_name, body, channel,
+           delivery_status, idempotency_key
+         )
+         values ($1,$2,'inbound','visitor',$3,$4,'web','sent',$5)`,
+        [chatMessageId, conversationId, input.name, input.body, input.idempotencyKey]
+      );
+      await tx.query(
+        `insert into conversation_participants (id, conversation_id, participant_type, participant_id)
+         values ($1,$2,'visitor',$3)`,
+        [randomUUID3(), conversationId, input.email.toLowerCase()]
+      );
+      return { conversationId, messageId: chatMessageId, duplicate: false };
+    });
+  } catch (error48) {
+    if (!isUniqueViolation(error48)) throw error48;
+    const raced = await findExisting();
+    if (!raced[0]) throw error48;
+    return {
+      conversationId: raced[0].conversation_id,
+      messageId: raced[0].id,
+      duplicate: true
+    };
+  }
+};
+var updateConversation = async (id, input) => {
+  const db = await getDb();
+  const sets = [];
+  const params = [];
+  if (input.status) {
+    params.push(input.status);
+    sets.push(`status = $${params.length + 1}`);
+  }
+  if (input.unread !== void 0) {
+    params.push(input.unread);
+    sets.push(`unread = $${params.length + 1}`);
+  }
+  if (sets.length === 0) throw badRequest("No conversation changes provided");
+  const before = await db.query(
+    "select id from conversations where id = $1",
+    [id]
+  );
+  if (!before[0]) throw notFound("Conversation not found");
+  await db.query(
+    `update conversations set ${sets.join(", ")}, updated_at = now() where id = $1`,
+    [id, ...params]
+  );
+  if (input.unread === false && input.markReadAdminId) {
+    await db.query(
+      `insert into conversation_participants (id, conversation_id, participant_type, participant_id, last_read_at)
+       values ($1,$2,'admin',$3,now())
+       on conflict (conversation_id, participant_type, participant_id)
+       do update set last_read_at = now(), updated_at = now()`,
+      [randomUUID3(), id, input.markReadAdminId]
+    );
+  }
+  const rows = await db.query(`${conversationSelect} where c.id = $1`, [id]);
+  const row = rows[0];
+  if (!row) throw notFound("Conversation not found");
+  return mapSummary(row);
+};
+var createNote = async (input) => {
+  const db = await getDb();
+  const rows = await db.query(
+    `insert into conversation_notes (id, conversation_id, admin_id, admin_email, body)
+     values ($1,$2,$3,$4,$5)
+     returning id, admin_email, body, created_at`,
+    [randomUUID3(), input.conversationId, input.adminId, input.adminEmail, input.body]
+  );
+  const row = rows[0];
+  return { id: row.id, adminEmail: row.admin_email, body: row.body, createdAt: row.created_at };
+};
+var createReply = async (input) => {
+  const db = await getDb();
+  const loadResult = async (messageId, conversationId) => {
+    const detail = await getConversation(conversationId);
+    const message = detail?.messages.find((item) => item.id === messageId);
+    if (!message) return null;
+    return {
+      message,
+      deliveryStatus: message.deliveryStatus,
+      error: message.deliveryError
+    };
+  };
+  const existing = await db.query(
+    "select * from chat_messages where idempotency_key = $1",
+    [input.idempotencyKey]
+  );
+  if (existing[0]) {
+    const result = await loadResult(existing[0].id, existing[0].conversation_id);
+    if (result) return result;
+  }
+  try {
+    const conversationRows = await db.query(
+      "select * from conversations where id = $1",
+      [input.conversationId]
+    );
+    const conversation = conversationRows[0];
+    if (!conversation) throw notFound("Conversation not found");
+    const to = input.channel === "email" ? conversation.visitor_email : input.channel === "telegram" ? conversation.telegram_chat_id : conversation.visitor_phone;
+    const reason = input.channel === "email" ? "Visitor email is not available" : input.channel === "telegram" ? conversation.telegram_status !== "connected" || !to ? "Telegram is not connected for this visitor" : null : !to || !conversation.sms_consent_at ? "SMS requires a phone number and visitor consent" : null;
+    if (reason || !isChannelConfigured(input.channel)) {
+      const error48 = reason ?? "Messaging provider is not configured";
+      return await db.transaction(async (tx) => {
+        const messageId2 = randomUUID3();
+        const attachments = await createAttachments(tx, messageId2, input.attachmentMediaIds ?? []);
+        await tx.query(
+          `insert into chat_messages (
+             id, conversation_id, direction, sender_type, sender_id, sender_name, body, channel,
+             provider, delivery_status, delivery_error, idempotency_key
+           )
+           values ($1,$2,'outbound','admin',$3,$4,$5,$6,$7,'failed',$8,$9)`,
+          [
+            messageId2,
+            input.conversationId,
+            input.adminId,
+            input.adminName,
+            input.body,
+            input.channel,
+            input.channel,
+            error48,
+            input.idempotencyKey
+          ]
+        );
+        await tx.query(
+          `insert into message_deliveries (id, message_id, channel, provider, status, attempt, error)
+           values ($1,$2,$3,$4,'failed',0,$5)`,
+          [randomUUID3(), messageId2, input.channel, input.channel, error48]
+        );
+        await tx.query(
+          "update conversations set last_message_at = now(), updated_at = now() where id = $1",
+          [input.conversationId]
+        );
+        return {
+          message: {
+            id: messageId2,
+            conversationId: input.conversationId,
+            direction: "outbound",
+            senderType: "admin",
+            senderName: input.adminName,
+            body: input.body,
+            channel: input.channel,
+            provider: input.channel,
+            deliveryStatus: "failed",
+            deliveryError: error48,
+            createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+            attachments
+          },
+          deliveryStatus: "failed",
+          error: error48
+        };
+      });
+    }
+    const messageId = randomUUID3();
+    const deliveryId = randomUUID3();
+    const outboxId = randomUUID3();
+    const payload = {
+      to,
+      subject: conversation.subject || input.conversationId,
+      body: input.body
+    };
+    return await db.transaction(async (tx) => {
+      const attachments = await createAttachments(tx, messageId, input.attachmentMediaIds ?? []);
+      await tx.query(
+        `insert into chat_messages (
+           id, conversation_id, direction, sender_type, sender_id, sender_name, body, channel,
+           provider, delivery_status, idempotency_key
+         )
+         values ($1,$2,'outbound','admin',$3,$4,$5,$6,$7,'pending',$8)`,
+        [
+          messageId,
+          input.conversationId,
+          input.adminId,
+          input.adminName,
+          input.body,
+          input.channel,
+          input.channel,
+          input.idempotencyKey
+        ]
+      );
+      await tx.query(
+        `insert into message_deliveries (id, message_id, channel, provider, status, attempt)
+         values ($1,$2,$3,$4,'pending',0)`,
+        [deliveryId, messageId, input.channel, input.channel]
+      );
+      await tx.query(
+        `insert into message_outbox (id, message_id, channel, provider, payload, idempotency_key)
+         values ($1,$2,$3,$4,$5,$6)`,
+        [outboxId, messageId, input.channel, input.channel, json(payload), input.idempotencyKey]
+      );
+      await tx.query(
+        "update conversations set last_message_at = now(), updated_at = now() where id = $1",
+        [input.conversationId]
+      );
+      return {
+        message: {
+          id: messageId,
+          conversationId: input.conversationId,
+          direction: "outbound",
+          senderType: "admin",
+          senderName: input.adminName,
+          body: input.body,
+          channel: input.channel,
+          provider: input.channel,
+          deliveryStatus: "pending",
+          deliveryError: null,
+          createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+          attachments
+        },
+        deliveryStatus: "pending",
+        error: null
+      };
+    });
+  } catch (error48) {
+    if (!isUniqueViolation(error48)) throw error48;
+    const raced = await db.query(
+      "select * from chat_messages where idempotency_key = $1",
+      [input.idempotencyKey]
+    );
+    const result = raced[0] ? await loadResult(raced[0].id, raced[0].conversation_id) : null;
+    if (result) return result;
+    throw error48;
+  }
+};
+var createAttachments = async (db, messageId, mediaIds) => {
+  const result = [];
+  for (const mediaId of mediaIds) {
+    const rows = await db.query(
+      "select id, storage_key, filename, mime_type, size_bytes from media where id = $1",
+      [mediaId]
+    );
+    const media = rows[0];
+    if (!media) throw badRequest("Attachment media was not found");
+    const attachmentId = randomUUID3();
+    await db.query(
+      `insert into message_attachments (id, message_id, media_id, storage_key, filename, mime_type, size_bytes)
+       values ($1,$2,$3,$4,$5,$6,$7)`,
+      [
+        attachmentId,
+        messageId,
+        media.id,
+        media.storage_key,
+        media.filename,
+        media.mime_type,
+        media.size_bytes
+      ]
+    );
+    result.push({
+      id: attachmentId,
+      filename: media.filename,
+      mimeType: media.mime_type,
+      sizeBytes: media.size_bytes
+    });
+  }
+  return result;
+};
+var getAttachment = async (conversationId, attachmentId) => {
+  const db = await getDb();
+  const rows = await db.query(
+    `select a.storage_key, a.filename, a.mime_type
+     from message_attachments a
+     join chat_messages m on m.id = a.message_id
+     where a.id = $1 and m.conversation_id = $2`,
+    [attachmentId, conversationId]
+  );
+  const row = rows[0];
+  if (!row || !row.storage_key) return null;
+  return {
+    storageKey: row.storage_key,
+    filename: row.filename,
+    mimeType: row.mime_type
+  };
+};
+var createTelegramToken = async (input) => {
+  const token = randomBytes2(32).toString("base64url");
+  const expiresAt = new Date(Date.now() + 15 * 60 * 1e3).toISOString();
+  const db = await getDb();
+  await db.query(
+    `insert into telegram_connections (id, conversation_id, visitor_email, token_hash, expires_at)
+     values ($1,$2,$3,$4,$5)`,
+    [randomUUID3(), input.conversationId, input.visitorEmail, hashToken(token), expiresAt]
+  );
+  const { botUsername } = (await Promise.resolve().then(() => (init_env(), env_exports))).env.messaging.telegram;
+  if (!botUsername) throw new AppError(422, "provider_not_configured", "Telegram bot username is not configured");
+  return {
+    url: `https://t.me/${botUsername}?start=${token}`,
+    expiresAt
+  };
+};
+var connectTelegram = async (token, chatId, senderName) => {
+  const db = await getDb();
+  const rows = await db.query(
+    `select id, conversation_id from telegram_connections
+     where token_hash = $1 and status = 'pending' and used_at is null and expires_at > now()`,
+    [hashToken(token)]
+  );
+  const connection = rows[0];
+  if (!connection) {
+    throw new AppError(400, "invalid_telegram_token", "Telegram token is invalid or expired");
+  }
+  if (!connection.conversation_id) {
+    throw new AppError(409, "conversation_missing", "Conversation for this token no longer exists");
+  }
+  let connected;
+  try {
+    connected = await db.query(
+      `update telegram_connections
+       set chat_id = $2, status = 'connected', connected_at = now(), used_at = now()
+       where id = $1 and status = 'pending' and used_at is null
+       returning id`,
+      [connection.id, chatId]
+    );
+  } catch {
+    throw new AppError(409, "telegram_chat_conflict", "This Telegram chat is already connected");
+  }
+  if (!connected[0]) {
+    throw new AppError(400, "invalid_telegram_token", "Telegram token is invalid or expired");
+  }
+  await db.query(
+    `update conversations
+     set telegram_chat_id = $2, telegram_status = 'connected', updated_at = now()
+     where id = $1`,
+    [connection.conversation_id, chatId]
+  );
+  await db.query(
+    `insert into chat_messages (
+       id, conversation_id, direction, sender_type, sender_name, body, channel, delivery_status
+     )
+     values ($1,$2,'system','system','Telegram', $3,'system','sent')`,
+    [
+      randomUUID3(),
+      connection.conversation_id,
+      `Telegram connected${senderName ? ` as ${senderName}` : ""}.`
+    ]
+  );
+  return { conversationId: connection.conversation_id };
+};
+var addTelegramInbound = async (input) => {
+  const db = await getDb();
+  const rows = await db.query(
+    "select id from conversations where telegram_chat_id = $1 and telegram_status = 'connected'",
+    [input.chatId]
+  );
+  const conversation = rows[0];
+  if (!conversation) return false;
+  const idempotencyKey = input.providerMessageId ? `telegram:${input.providerMessageId}` : `telegram:${randomUUID3()}`;
+  const inserted = await db.query(
+    `insert into chat_messages (
+       id, conversation_id, direction, sender_type, sender_name, body, channel,
+       provider, provider_message_id, delivery_status, idempotency_key
+     )
+     values ($1,$2,'inbound','visitor',$3,$4,'telegram','telegram',$5,'sent',$6)
+     on conflict (idempotency_key) do nothing
+     returning id`,
+    [
+      randomUUID3(),
+      conversation.id,
+      input.senderName ?? "Telegram visitor",
+      input.body,
+      input.providerMessageId ?? null,
+      idempotencyKey
+    ]
+  );
+  if (!inserted[0]) return true;
+  await db.query(
+    "update conversations set unread = true, last_message_at = now(), updated_at = now() where id = $1",
+    [conversation.id]
+  );
+  return true;
+};
+var getConversationStats = async () => {
+  const db = await getDb();
+  const rows = await db.query(
+    `select
+       count(*)::text as total,
+       count(*) filter (where unread)::text as unread,
+       count(*) filter (where status = 'open')::text as open,
+       count(*) filter (where status = 'archived')::text as archived,
+       count(*) filter (where channel = 'web')::text as web,
+       count(*) filter (where channel = 'email')::text as email,
+       count(*) filter (where channel = 'telegram')::text as telegram,
+       count(*) filter (where channel = 'sms')::text as sms
+     from conversations`
+  );
+  const row = rows[0];
+  return {
+    total: Number(row?.total ?? 0),
+    unread: Number(row?.unread ?? 0),
+    open: Number(row?.open ?? 0),
+    archived: Number(row?.archived ?? 0),
+    channels: {
+      web: Number(row?.web ?? 0),
+      email: Number(row?.email ?? 0),
+      telegram: Number(row?.telegram ?? 0),
+      sms: Number(row?.sms ?? 0)
+    }
+  };
+};
+var listContacts = async () => {
+  const db = await getDb();
+  const rows = await db.query(
+    `select
+       min(visitor_name) as name,
+       lower(visitor_email) as email,
+       max(visitor_phone) as phone,
+       max(telegram_status) as telegram_status,
+       count(*)::text as conversations,
+       max(last_message_at) as last_activity_at
+     from conversations
+     where visitor_email is not null
+     group by lower(visitor_email)
+     order by max(last_message_at) desc`
+  );
+  return rows.map((row) => ({
+    name: row.name,
+    email: row.email,
+    phone: row.phone,
+    telegramStatus: row.telegram_status,
+    conversations: Number(row.conversations),
+    lastActivityAt: row.last_activity_at
+  }));
+};
 
-// server/routes/dashboard.ts
-var dashboardRoutes = new Hono4();
-dashboardRoutes.get("/stats", async (c) => c.json(await getDashboardStats()));
-
-// server/routes/files.ts
-import { Hono as Hono5 } from "hono";
-
-// server/services/media.service.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
-import sharp from "sharp";
+// server/storage/index.ts
+init_env();
 
 // server/storage/local.ts
+init_env();
 import { mkdir, rm, writeFile, readFile } from "node:fs/promises";
 import { dirname, join, normalize, resolve, sep } from "node:path";
 
@@ -15854,6 +17063,7 @@ var localStorage = {
 };
 
 // server/storage/vercel-blob.ts
+init_env();
 import { del, get, put } from "@vercel/blob";
 var blobStorage = {
   name: "vercel-blob",
@@ -15920,7 +17130,292 @@ var buildStorageKey = (extension) => {
   return `media/${yyyy}/${mm}/${id}.${extension}`;
 };
 
+// server/routes/conversations.ts
+var channelSchema = external_exports.enum(["email", "telegram", "sms"]);
+var statusSchema = external_exports.enum(["open", "pending", "archived"]);
+var sourceChannelSchema = external_exports.enum(["web", "email", "telegram", "sms"]);
+var listQuerySchema = external_exports.object({
+  status: statusSchema.optional(),
+  channel: sourceChannelSchema.optional(),
+  unread: external_exports.enum(["true", "false"]).optional().transform((value) => value === void 0 ? void 0 : value === "true"),
+  search: external_exports.string().trim().max(120).optional(),
+  page: external_exports.coerce.number().int().min(1).optional(),
+  pageSize: external_exports.coerce.number().int().min(1).max(100).optional()
+});
+var replySchema = external_exports.object({
+  channel: channelSchema,
+  body: external_exports.string().trim().min(1).max(5e3),
+  idempotencyKey: external_exports.string().trim().min(8).max(160),
+  attachmentMediaIds: external_exports.array(external_exports.string().uuid()).max(8).optional()
+});
+var noteSchema = external_exports.object({
+  body: external_exports.string().trim().min(1).max(2e3)
+});
+var updateSchema = external_exports.object({
+  status: statusSchema.optional(),
+  unread: external_exports.boolean().optional()
+});
+var conversationsRoutes = new Hono4();
+conversationsRoutes.get("/stats", async (c) => c.json(await getConversationStats()));
+conversationsRoutes.get("/contacts", async (c) => c.json({ items: await listContacts() }));
+conversationsRoutes.get(
+  "/integrations",
+  async (c) => c.json({ items: await getIntegrationStatuses() })
+);
+conversationsRoutes.post("/outbox/process", async (c) => {
+  const result = await processOutbox(20);
+  return c.json({ ok: true, ...result });
+});
+conversationsRoutes.get("/", async (c) => {
+  const query = parseQuery(c, listQuerySchema);
+  return c.json(await listConversations(query));
+});
+conversationsRoutes.get("/:id", async (c) => {
+  const conversation = await getConversation(c.req.param("id"));
+  if (!conversation) throw notFound("Conversation not found");
+  return c.json(conversation);
+});
+conversationsRoutes.patch("/:id", async (c) => {
+  const session = c.get("session");
+  const id = c.req.param("id");
+  const input = await parseJson(c, updateSchema);
+  if (input.status === void 0 && input.unread === void 0) {
+    throw badRequest("No conversation changes provided");
+  }
+  const conversation = await updateConversation(id, {
+    ...input,
+    markReadAdminId: input.unread === false ? session.admin.id : void 0
+  });
+  await recordAudit({
+    adminId: session.admin.id,
+    adminEmail: session.admin.email,
+    action: "conversation.updated",
+    entityType: "conversation",
+    entityId: id,
+    metadata: input,
+    ip: getClientIp(c)
+  });
+  return c.json(conversation);
+});
+conversationsRoutes.post("/:id/messages", async (c) => {
+  const session = c.get("session");
+  const id = c.req.param("id");
+  const input = await parseJson(c, replySchema);
+  await consumeRateLimit(
+    "message:reply",
+    session.admin.id,
+    env.rateLimit.messageMaxRequests,
+    env.rateLimit.messageWindowSeconds
+  );
+  const result = await createReply({
+    conversationId: id,
+    channel: input.channel,
+    body: input.body,
+    idempotencyKey: `reply:${input.idempotencyKey}`,
+    adminId: session.admin.id,
+    adminName: session.admin.email,
+    attachmentMediaIds: input.attachmentMediaIds
+  });
+  await recordAudit({
+    adminId: session.admin.id,
+    adminEmail: session.admin.email,
+    action: "conversation.reply.created",
+    entityType: "conversation",
+    entityId: id,
+    metadata: {
+      messageId: result.message.id,
+      channel: input.channel,
+      deliveryStatus: result.deliveryStatus,
+      error: result.error,
+      attachments: input.attachmentMediaIds?.length ?? 0
+    },
+    ip: getClientIp(c)
+  });
+  return c.json(result, 201);
+});
+conversationsRoutes.post("/:id/notes", async (c) => {
+  const session = c.get("session");
+  const id = c.req.param("id");
+  const input = await parseJson(c, noteSchema);
+  const conversation = await getConversation(id);
+  if (!conversation) throw notFound("Conversation not found");
+  const note = await createNote({
+    conversationId: id,
+    adminId: session.admin.id,
+    adminEmail: session.admin.email,
+    body: input.body
+  });
+  await recordAudit({
+    adminId: session.admin.id,
+    adminEmail: session.admin.email,
+    action: "conversation.note.created",
+    entityType: "conversation",
+    entityId: id,
+    metadata: { noteId: note.id },
+    ip: getClientIp(c)
+  });
+  return c.json(note, 201);
+});
+conversationsRoutes.post("/:id/telegram-token", async (c) => {
+  const session = c.get("session");
+  const id = c.req.param("id");
+  const conversation = await getConversation(id);
+  if (!conversation) throw notFound("Conversation not found");
+  const result = await createTelegramToken({
+    conversationId: id,
+    visitorEmail: conversation.visitorEmail
+  });
+  await recordAudit({
+    adminId: session.admin.id,
+    adminEmail: session.admin.email,
+    action: "conversation.telegram_token.created",
+    entityType: "conversation",
+    entityId: id,
+    metadata: { expiresAt: result.expiresAt },
+    ip: getClientIp(c)
+  });
+  return c.json(result, 201);
+});
+conversationsRoutes.get("/:id/attachments/:attachmentId", async (c) => {
+  const record2 = await getAttachment(c.req.param("id"), c.req.param("attachmentId"));
+  if (!record2) throw notFound("Attachment not found");
+  const storage = getStorage();
+  if (!storage.read) throw badRequest("Attachment downloads are not supported by this storage driver");
+  const buffer = await storage.read(record2.storageKey);
+  const filename = record2.filename.replace(/["\r\n]/g, "_");
+  return new Response(new Uint8Array(buffer), {
+    headers: {
+      "content-type": record2.mimeType || "application/octet-stream",
+      "content-disposition": `attachment; filename="${filename}"`,
+      "cache-control": "private, no-store",
+      "x-content-type-options": "nosniff"
+    }
+  });
+});
+var outboxRoutes = new Hono4();
+outboxRoutes.post("/", async (c) => {
+  const secret = env.cronSecret || process.env.CRON_SECRET?.trim() || void 0;
+  if (!secret) return c.json({ ok: false, error: "cron_not_configured" }, 503);
+  const header = c.req.header("authorization") ?? "";
+  const provided = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  if (!verifySharedSecret(secret, provided)) {
+    return c.json({ ok: false, error: "unauthorized" }, 401);
+  }
+  const result = await processOutbox(20);
+  return c.json({ ok: true, ...result });
+});
+
+// server/routes/dashboard.ts
+import { Hono as Hono5 } from "hono";
+
+// server/services/dashboard.service.ts
+var getDashboardStats = async () => {
+  const db = await getDb();
+  const projectRows = await db.query(
+    `select
+       count(*)::text as total,
+       count(*) filter (where status = 'published')::text as published,
+       count(*) filter (where status = 'draft')::text as draft,
+       count(*) filter (where featured)::text as featured
+     from projects`
+  );
+  const mediaRows = await db.query(
+    "select count(*)::text as total, coalesce(sum(size_bytes),0)::text as total_bytes from media"
+  );
+  const messageRows = await db.query(
+    "select count(*)::text as total, count(*) filter (where status = 'unread')::text as unread from messages"
+  );
+  const recentRows = await db.query(
+    `select id, title, status, updated_at
+     from projects
+     order by updated_at desc
+     limit 5`
+  );
+  const recentMessageRows = await db.query(
+    `select id, name, subject, status, created_at
+     from messages
+     order by created_at desc
+     limit 5`
+  );
+  const conversationStats = await getConversationStats();
+  const recentConversationRows = await db.query(
+    `select id, visitor_name, subject, channel, unread, last_message_at
+     from conversations
+     order by last_message_at desc
+     limit 5`
+  );
+  const recentMediaRows = await db.query(
+    `select id, filename, url, created_at
+     from media
+     order by created_at desc
+     limit 6`
+  );
+  const projects = projectRows[0];
+  const media = mediaRows[0];
+  const messages = messageRows[0];
+  return {
+    projects: {
+      total: Number(projects?.total ?? 0),
+      published: Number(projects?.published ?? 0),
+      draft: Number(projects?.draft ?? 0),
+      featured: Number(projects?.featured ?? 0)
+    },
+    media: {
+      total: Number(media?.total ?? 0),
+      totalBytes: Number(media?.total_bytes ?? 0)
+    },
+    messages: {
+      total: Number(messages?.total ?? 0),
+      unread: Number(messages?.unread ?? 0)
+    },
+    conversations: {
+      total: conversationStats.total,
+      unread: conversationStats.unread,
+      open: conversationStats.open,
+      archived: conversationStats.archived
+    },
+    recentProjects: recentRows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      status: row.status,
+      updatedAt: row.updated_at
+    })),
+    recentMessages: recentMessageRows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      subject: row.subject,
+      status: row.status,
+      createdAt: row.created_at
+    })),
+    recentConversations: recentConversationRows.map((row) => ({
+      id: row.id,
+      name: row.visitor_name,
+      subject: row.subject,
+      channel: row.channel,
+      unread: row.unread,
+      lastMessageAt: row.last_message_at
+    })),
+    recentMedia: recentMediaRows.map((row) => ({
+      id: row.id,
+      filename: row.filename,
+      url: row.url,
+      createdAt: row.created_at
+    }))
+  };
+};
+
+// server/routes/dashboard.ts
+var dashboardRoutes = new Hono5();
+dashboardRoutes.get("/stats", async (c) => c.json(await getDashboardStats()));
+
+// server/routes/files.ts
+init_env();
+import { Hono as Hono6 } from "hono";
+
 // server/services/media.service.ts
+import { randomUUID as randomUUID4 } from "node:crypto";
+import sharp from "sharp";
+init_env();
 var mapMedia = (row) => ({
   id: row.id,
   url: row.url,
@@ -15991,7 +17486,7 @@ var storeImage = async (input) => {
     throw error48;
   });
   const db = await getDb();
-  const id = randomUUID3();
+  const id = randomUUID4();
   const safeName = input.file.originalName.replace(/[^\w.-]+/g, "_").slice(0, 120) || "image";
   const rows = await db.query(
     `insert into media
@@ -16101,7 +17596,7 @@ var contentTypeFor = (key) => {
   const extension = key.split(".").pop()?.toLowerCase() ?? "";
   return CONTENT_TYPES[extension] ?? "application/octet-stream";
 };
-var filesRoutes = new Hono5();
+var filesRoutes = new Hono6();
 filesRoutes.get("/:key{.+}", async (c) => {
   const key = c.req.param("key");
   if (!isSafeStorageKey(key)) throw notFound("File not found");
@@ -16126,16 +17621,17 @@ filesRoutes.get("/:key{.+}", async (c) => {
 });
 
 // server/routes/media.ts
-import { Hono as Hono6 } from "hono";
-var listQuerySchema = external_exports.object({
+import { Hono as Hono7 } from "hono";
+init_env();
+var listQuerySchema2 = external_exports.object({
   page: external_exports.coerce.number().int().min(1).optional(),
   pageSize: external_exports.coerce.number().int().min(1).max(100).optional(),
   search: external_exports.string().trim().max(120).optional(),
   sort: external_exports.enum(["newest", "oldest"]).optional()
 });
-var mediaRoutes = new Hono6();
+var mediaRoutes = new Hono7();
 mediaRoutes.get("/", async (c) => {
-  const query = parseQuery(c, listQuerySchema);
+  const query = parseQuery(c, listQuerySchema2);
   return c.json(await listMedia(query));
 });
 mediaRoutes.get("/:id", async (c) => {
@@ -16205,10 +17701,9 @@ mediaRoutes.delete("/:id", async (c) => {
 });
 
 // server/routes/messages.ts
-import { Hono as Hono7 } from "hono";
+import { Hono as Hono8 } from "hono";
 
 // server/services/messages.service.ts
-import { randomUUID as randomUUID4 } from "node:crypto";
 var mapMessage = (row) => ({
   id: row.id,
   name: row.name,
@@ -16219,16 +17714,6 @@ var mapMessage = (row) => ({
   createdAt: row.created_at,
   updatedAt: row.updated_at
 });
-var createMessage = async (input) => {
-  const db = await getDb();
-  const rows = await db.query(
-    `insert into messages (id, name, email, subject, body, ip)
-     values ($1,$2,$3,$4,$5,$6)
-     returning *`,
-    [randomUUID4(), input.name, input.email, input.subject, input.body, input.ip]
-  );
-  return mapMessage(rows[0]);
-};
 var listMessages = async (options) => {
   const db = await getDb();
   const page = Math.max(1, options.page ?? 1);
@@ -16285,15 +17770,15 @@ var deleteMessage = async (id) => {
 };
 
 // server/routes/messages.ts
-var listQuerySchema2 = external_exports.object({
+var listQuerySchema3 = external_exports.object({
   status: external_exports.enum(["unread", "read", "archived"]).optional(),
   search: external_exports.string().trim().max(120).optional(),
   page: external_exports.coerce.number().int().min(1).optional(),
   pageSize: external_exports.coerce.number().int().min(1).max(100).optional()
 });
-var messagesRoutes = new Hono7();
+var messagesRoutes = new Hono8();
 messagesRoutes.get("/", async (c) => {
-  const query = parseQuery(c, listQuerySchema2);
+  const query = parseQuery(c, listQuerySchema3);
   return c.json(await listMessages(query));
 });
 messagesRoutes.get("/:id", async (c) => {
@@ -16335,7 +17820,7 @@ messagesRoutes.delete("/:id", async (c) => {
 });
 
 // server/routes/projects.ts
-import { Hono as Hono8 } from "hono";
+import { Hono as Hono9 } from "hono";
 
 // server/services/projects.service.ts
 import { randomUUID as randomUUID5 } from "node:crypto";
@@ -16595,16 +18080,16 @@ var deleteProject = async (id) => {
 };
 
 // server/routes/projects.ts
-var listQuerySchema3 = external_exports.object({
+var listQuerySchema4 = external_exports.object({
   status: external_exports.enum(["draft", "published"]).optional(),
   category: external_exports.string().trim().max(80).optional(),
   search: external_exports.string().trim().max(120).optional(),
   page: external_exports.coerce.number().int().min(1).optional(),
   pageSize: external_exports.coerce.number().int().min(1).max(100).optional()
 });
-var projectsRoutes = new Hono8();
+var projectsRoutes = new Hono9();
 projectsRoutes.get("/", async (c) => {
-  const query = parseQuery(c, listQuerySchema3);
+  const query = parseQuery(c, listQuerySchema4);
   const result = await listProjects(query);
   return c.json(result);
 });
@@ -16704,7 +18189,9 @@ projectsRoutes.post("/:id/feature", async (c) => {
 });
 
 // server/routes/public.ts
-import { Hono as Hono9 } from "hono";
+import { randomUUID as randomUUID6 } from "node:crypto";
+import { Hono as Hono10 } from "hono";
+init_env();
 
 // server/services/public.service.ts
 var pageMeta = (page, fallback) => ({
@@ -16775,9 +18262,14 @@ var contactSchema = external_exports.object({
   name: external_exports.string().trim().min(2, "Please enter your name").max(120),
   email: emailSchema,
   subject: external_exports.string().trim().min(2, "Please add a subject").max(160),
-  message: external_exports.string().trim().min(10, "Message is too short").max(5e3)
+  message: external_exports.string().trim().min(10, "Message is too short").max(5e3),
+  phone: external_exports.string().trim().regex(/^\+?[0-9][0-9\s()-]{6,20}$/, "Please enter a valid phone number").optional(),
+  smsConsent: external_exports.boolean().optional().default(false)
+}).refine((value) => !value.smsConsent || Boolean(value.phone), {
+  message: "A phone number is required for SMS updates",
+  path: ["phone"]
 });
-var publicRoutes = new Hono9();
+var publicRoutes = new Hono10();
 publicRoutes.get("/content", async (c) => {
   const content = await getPublicContent();
   return c.json(content);
@@ -16807,27 +18299,165 @@ publicRoutes.post("/contact", async (c) => {
     env.rateLimit.contactMaxRequests,
     env.rateLimit.contactWindowSeconds
   );
-  const message = await createMessage({
+  const rawIdempotencyKey = c.req.header("x-idempotency-key")?.trim();
+  if (rawIdempotencyKey && (rawIdempotencyKey.length < 8 || rawIdempotencyKey.length > 160)) {
+    throw badRequest("Invalid idempotency key");
+  }
+  const conversation = await createContactConversation({
     name: payload.name,
     email: payload.email,
     subject: payload.subject,
     body: payload.message,
-    ip
+    ip,
+    phone: payload.phone ?? null,
+    smsConsent: payload.smsConsent,
+    idempotencyKey: rawIdempotencyKey ?? randomUUID6()
   });
   await recordAudit({
-    action: "message.received",
-    entityType: "message",
-    entityId: message.id,
-    metadata: { email: payload.email },
+    action: conversation.duplicate ? "message.duplicate" : "message.received",
+    entityType: "conversation",
+    entityId: conversation.conversationId,
+    metadata: {
+      email: payload.email,
+      smsConsent: payload.smsConsent,
+      duplicate: conversation.duplicate
+    },
     ip
   });
-  return c.json({ ok: true, id: message.id }, 201);
+  return c.json({ ok: true, id: conversation.messageId || conversation.conversationId }, 201);
+});
+
+// server/routes/webhooks.ts
+init_env();
+import { createHash as createHash3 } from "node:crypto";
+import { Hono as Hono11 } from "hono";
+var parseBody = (raw) => {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+var stringValue = (...values) => {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+    if (typeof value === "number") return String(value);
+  }
+  return null;
+};
+var nested = (value, key) => value && typeof value === "object" ? value[key] : void 0;
+var webhookRoutes = new Hono11();
+webhookRoutes.post("/email", async (c) => {
+  const secret = env.messaging.email.webhookSecret;
+  if (!secret) return c.json({ ok: false, error: "webhook_not_configured" }, 503);
+  const raw = await c.req.text();
+  const signature = c.req.header("x-webhook-signature") ?? c.req.header("x-signature") ?? void 0;
+  if (!verifyHmacSignature({ secret, body: raw, signature })) {
+    return c.json({ ok: false, error: "invalid_signature" }, 401);
+  }
+  const body = parseBody(raw);
+  const data = nested(body, "data") ?? body;
+  const eventId = stringValue(nested(body, "id"), nested(data, "id"), nested(data, "message_id")) ?? createHash3("sha256").update(raw).digest("hex");
+  const eventType = stringValue(nested(body, "type"), nested(data, "type"), nested(data, "event")) ?? "unknown";
+  const providerMessageId = stringValue(
+    nested(data, "message_id"),
+    nested(data, "provider_message_id"),
+    nested(data, "id")
+  );
+  const recorded = await recordProviderEvent({
+    id: `email:${eventId}`,
+    provider: "email",
+    eventType,
+    payload: body
+  });
+  if (!recorded) return c.json({ ok: true, ignored: true });
+  const applied = await applyProviderDeliveryEvent({
+    provider: "email",
+    eventType,
+    providerMessageId
+  });
+  return c.json({ ok: true, applied });
+});
+webhookRoutes.post("/sms", async (c) => {
+  const secret = env.messaging.sms.webhookSecret;
+  if (!secret) return c.json({ ok: false, error: "webhook_not_configured" }, 503);
+  const raw = await c.req.text();
+  const signature = c.req.header("x-webhook-signature") ?? c.req.header("x-signature") ?? void 0;
+  if (!verifyHmacSignature({ secret, body: raw, signature })) {
+    return c.json({ ok: false, error: "invalid_signature" }, 401);
+  }
+  const body = parseBody(raw);
+  const eventId = stringValue(body.MessageSid, body.message_id, body.id, nested(body, "id")) ?? createHash3("sha256").update(raw).digest("hex");
+  const eventType = stringValue(body.SmsStatus, body.status, body.event, nested(body, "type")) ?? "unknown";
+  const providerMessageId = stringValue(body.MessageSid, body.message_id, body.id);
+  const recorded = await recordProviderEvent({
+    id: `sms:${eventId}`,
+    provider: "sms",
+    eventType,
+    payload: body
+  });
+  if (!recorded) return c.json({ ok: true, ignored: true });
+  const applied = await applyProviderDeliveryEvent({
+    provider: "sms",
+    eventType,
+    providerMessageId
+  });
+  return c.json({ ok: true, applied });
+});
+webhookRoutes.post("/telegram", async (c) => {
+  const secret = env.messaging.telegram.webhookSecret;
+  if (!secret) return c.json({ ok: false, error: "webhook_not_configured" }, 503);
+  if (!verifySharedSecret(secret, c.req.header("x-telegram-bot-api-secret-token"))) {
+    return c.json({ ok: false, error: "invalid_signature" }, 401);
+  }
+  const raw = await c.req.text();
+  const body = parseBody(raw);
+  const updateId = stringValue(body.update_id);
+  const message = nested(body, "message") ?? nested(body, "edited_message");
+  const text = stringValue(nested(message, "text"), nested(message, "caption"));
+  const chat = nested(message, "chat");
+  const chatId = stringValue(nested(chat, "id"));
+  const providerMessageId = stringValue(nested(message, "message_id"));
+  const eventId = updateId ?? providerMessageId ?? createHash3("sha256").update(raw).digest("hex");
+  const recorded = await recordProviderEvent({
+    id: `telegram:${eventId}`,
+    provider: "telegram",
+    eventType: text ? "message" : "update",
+    payload: body
+  });
+  if (!recorded || !text || !chatId) return c.json({ ok: true, ignored: true });
+  const sender = nested(message, "from");
+  const senderName = stringValue(nested(sender, "first_name"), nested(sender, "username")) ?? "Telegram visitor";
+  const startMatch = text.match(/\/start(?:@\S+)?\s+([A-Za-z0-9_-]{20,200})/);
+  if (startMatch?.[1]) {
+    const connection = await connectTelegram(startMatch[1], chatId, senderName);
+    recordAudit({
+      action: "conversation.telegram.connected",
+      entityType: "conversation",
+      entityId: connection.conversationId,
+      metadata: { chatId }
+    }).catch((error48) => {
+      console.error("[webhooks] telegram audit failed", {
+        message: error48 instanceof Error ? error48.message : String(error48)
+      });
+    });
+    return c.json({ ok: true, connected: true });
+  }
+  const handled = await addTelegramInbound({
+    chatId,
+    body: text.slice(0, 5e3),
+    senderName,
+    providerMessageId: providerMessageId ?? void 0
+  });
+  return c.json({ ok: true, handled });
 });
 
 // server/app.ts
 var createApp = () => {
   validateProductionEnv();
-  const app2 = new Hono10();
+  const app2 = new Hono12();
   app2.use("*", securityHeaders);
   app2.use("*", corsMiddleware);
   app2.use("*", bodyLimitMiddleware);
@@ -16841,14 +18471,17 @@ var createApp = () => {
     (c) => c.json({ ok: true, driver: env.storage.driver, env: env.nodeEnv })
   );
   app2.route("/api/public", publicRoutes);
+  app2.route("/api/webhooks", webhookRoutes);
+  app2.route("/api/cron/outbox", outboxRoutes);
   app2.route("/api/files", filesRoutes);
   app2.route("/api/auth", authRoutes);
-  const admin = new Hono10();
+  const admin = new Hono12();
   admin.use("*", requireAdmin);
   admin.route("/dashboard", dashboardRoutes);
   admin.route("/projects", projectsRoutes);
   admin.route("/media", mediaRoutes);
   admin.route("/messages", messagesRoutes);
+  admin.route("/conversations", conversationsRoutes);
   admin.route("/content", contentRoutes);
   admin.route("/audit", auditRoutes);
   app2.route("/api/admin", admin);

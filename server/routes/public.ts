@@ -2,26 +2,38 @@
  * Public API routes: published content + contact form.
  */
 
+import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { env } from '../env';
 import { getClientIp } from '../lib/http';
-import { notFound } from '../lib/errors';
+import { badRequest, notFound } from '../lib/errors';
 import { parseJson } from '../lib/validation';
 import { getPublicContent } from '../services/public.service';
 import { getPublishedProjectBySlug } from '../services/projects.service';
-import { createMessage } from '../services/messages.service';
+import { createContactConversation } from '../services/conversations.service';
 import { consumeRateLimit } from '../services/rateLimit.service';
 import { recordAudit } from '../services/audit.service';
 import { emailSchema } from '../services/password';
 import type { AppEnv } from '../types';
 
-const contactSchema = z.object({
-  name: z.string().trim().min(2, 'Please enter your name').max(120),
-  email: emailSchema,
-  subject: z.string().trim().min(2, 'Please add a subject').max(160),
-  message: z.string().trim().min(10, 'Message is too short').max(5000),
-});
+const contactSchema = z
+  .object({
+    name: z.string().trim().min(2, 'Please enter your name').max(120),
+    email: emailSchema,
+    subject: z.string().trim().min(2, 'Please add a subject').max(160),
+    message: z.string().trim().min(10, 'Message is too short').max(5000),
+    phone: z
+      .string()
+      .trim()
+      .regex(/^\+?[0-9][0-9\s()-]{6,20}$/, 'Please enter a valid phone number')
+      .optional(),
+    smsConsent: z.boolean().optional().default(false),
+  })
+  .refine((value) => !value.smsConsent || Boolean(value.phone), {
+    message: 'A phone number is required for SMS updates',
+    path: ['phone'],
+  });
 
 export const publicRoutes = new Hono<AppEnv>();
 
@@ -59,21 +71,33 @@ publicRoutes.post('/contact', async (c) => {
     env.rateLimit.contactWindowSeconds,
   );
 
-  const message = await createMessage({
+  const rawIdempotencyKey = c.req.header('x-idempotency-key')?.trim();
+  if (rawIdempotencyKey && (rawIdempotencyKey.length < 8 || rawIdempotencyKey.length > 160)) {
+    throw badRequest('Invalid idempotency key');
+  }
+
+  const conversation = await createContactConversation({
     name: payload.name,
     email: payload.email,
     subject: payload.subject,
     body: payload.message,
     ip,
+    phone: payload.phone ?? null,
+    smsConsent: payload.smsConsent,
+    idempotencyKey: rawIdempotencyKey ?? randomUUID(),
   });
 
   await recordAudit({
-    action: 'message.received',
-    entityType: 'message',
-    entityId: message.id,
-    metadata: { email: payload.email },
+    action: conversation.duplicate ? 'message.duplicate' : 'message.received',
+    entityType: 'conversation',
+    entityId: conversation.conversationId,
+    metadata: {
+      email: payload.email,
+      smsConsent: payload.smsConsent,
+      duplicate: conversation.duplicate,
+    },
     ip,
   });
 
-  return c.json({ ok: true, id: message.id }, 201);
+  return c.json({ ok: true, id: conversation.messageId || conversation.conversationId }, 201);
 });

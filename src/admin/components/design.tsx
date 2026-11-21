@@ -141,7 +141,11 @@ export const FilterSelect = ({
     )}
   >
     {options.map((option) => (
-      <option key={option.value} value={option.value} className='bg-[#0f1827]'>
+        <option
+          key={option.value}
+          value={option.value}
+          className='bg-[color:var(--popover)] text-[color:var(--popover-foreground)]'
+        >
         {option.label}
       </option>
     ))}

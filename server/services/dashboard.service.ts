@@ -3,6 +3,7 @@
  */
 
 import { getDb } from '../db';
+import { getConversationStats } from './conversations.service';
 
 export type DashboardStats = {
   projects: {
@@ -19,6 +20,12 @@ export type DashboardStats = {
     total: number;
     unread: number;
   };
+  conversations: {
+    total: number;
+    unread: number;
+    open: number;
+    archived: number;
+  };
   recentProjects: Array<{
     id: string;
     title: string;
@@ -31,6 +38,14 @@ export type DashboardStats = {
     subject: string;
     status: 'unread' | 'read' | 'archived';
     createdAt: string;
+  }>;
+  recentConversations: Array<{
+    id: string;
+    name: string;
+    subject: string;
+    channel: string;
+    unread: boolean;
+    lastMessageAt: string;
   }>;
   recentMedia: Array<{
     id: string;
@@ -90,6 +105,22 @@ export const getDashboardStats = async (): Promise<DashboardStats> => {
      limit 5`,
   );
 
+  const conversationStats = await getConversationStats();
+
+  const recentConversationRows = await db.query<{
+    id: string;
+    visitor_name: string;
+    subject: string;
+    channel: string;
+    unread: boolean;
+    last_message_at: string;
+  }>(
+    `select id, visitor_name, subject, channel, unread, last_message_at
+     from conversations
+     order by last_message_at desc
+     limit 5`,
+  );
+
   const recentMediaRows = await db.query<{
     id: string;
     filename: string;
@@ -121,6 +152,12 @@ export const getDashboardStats = async (): Promise<DashboardStats> => {
       total: Number(messages?.total ?? 0),
       unread: Number(messages?.unread ?? 0),
     },
+    conversations: {
+      total: conversationStats.total,
+      unread: conversationStats.unread,
+      open: conversationStats.open,
+      archived: conversationStats.archived,
+    },
     recentProjects: recentRows.map((row) => ({
       id: row.id,
       title: row.title,
@@ -133,6 +170,14 @@ export const getDashboardStats = async (): Promise<DashboardStats> => {
       subject: row.subject,
       status: row.status,
       createdAt: row.created_at,
+    })),
+    recentConversations: recentConversationRows.map((row) => ({
+      id: row.id,
+      name: row.visitor_name,
+      subject: row.subject,
+      channel: row.channel,
+      unread: row.unread,
+      lastMessageAt: row.last_message_at,
     })),
     recentMedia: recentMediaRows.map((row) => ({
       id: row.id,

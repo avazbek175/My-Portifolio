@@ -150,4 +150,36 @@ describe('auth routes', () => {
     const after = await app.request(`${base}/api/auth/me`, { headers: { cookie: session.cookie } });
     expect(after.status).toBe(401);
   });
+
+  it('rotates the current csrf token after a password change', async () => {
+    const session = await authenticate('admin@example.com', 'Sup3rSecret');
+    const response = await app.request(`${base}/api/auth/password`, {
+      method: 'POST',
+      headers: {
+        cookie: session.cookie,
+        'x-csrf-token': session.csrf,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        currentPassword: 'Sup3rSecret',
+        newPassword: 'EvenBetter123',
+      }),
+    });
+    expect(response.status).toBe(200);
+
+    const me = await app.request(`${base}/api/auth/me`, { headers: { cookie: session.cookie } });
+    const body = (await me.json()) as { csrfToken: string };
+    expect(body.csrfToken).not.toBe(session.csrf);
+
+    const staleCsrf = await app.request(`${base}/api/admin/projects`, {
+      method: 'POST',
+      headers: {
+        cookie: session.cookie,
+        'x-csrf-token': session.csrf,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ title: 'Should fail' }),
+    });
+    expect(staleCsrf.status).toBe(403);
+  });
 });

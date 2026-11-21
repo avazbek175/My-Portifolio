@@ -36,7 +36,7 @@ const buildPage = (template: string, metadata: SeoMetadata, appHtml: string): st
   const head = seoHeadMarkup(metadata);
   return template
     .replace(/<title>[\s\S]*?<\/title>/i, head)
-    .replace(/<meta\s+name="description"[^>]*\/?>/i, '')
+    .replace(/<meta\s+name="description"[\s\S]*?\/?>/i, '')
     .replace('<div id="root"></div>', `<div id="root">${appHtml}</div>`);
 };
 
