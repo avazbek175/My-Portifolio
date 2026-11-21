@@ -12,44 +12,173 @@ import { getRequestListener } from "@hono/node-server";
 // server/app.ts
 import { Hono as Hono10 } from "hono";
 
+// server/lib/db-ssl.ts
+import { readFileSync } from "node:fs";
+var loadPem = (name, value, header) => {
+  if (value.includes(header)) return value;
+  let contents;
+  try {
+    contents = readFileSync(value, "utf8");
+  } catch {
+    throw new Error(`Invalid ${name}: expected inline PEM or a readable file path`);
+  }
+  if (!contents.includes(header)) {
+    throw new Error(`Invalid ${name}: expected a PEM-encoded value`);
+  }
+  return contents;
+};
+var parseSslMode = (databaseUrl) => {
+  try {
+    return new URL(databaseUrl).searchParams.get("sslmode")?.toLowerCase() ?? "";
+  } catch {
+    throw new Error("Invalid DATABASE_URL: expected a PostgreSQL connection string");
+  }
+};
+var resolveDatabaseSslOptions = (input) => {
+  if (!input.databaseUrl) return void 0;
+  const sslMode = parseSslMode(input.databaseUrl);
+  const isProduction = input.nodeEnv === "production";
+  if (isProduction && sslMode === "disable") {
+    throw new Error("Invalid DATABASE_URL: sslmode=disable is not allowed in production");
+  }
+  if (sslMode && !["disable", "require", "verify-ca", "verify-full"].includes(sslMode)) {
+    throw new Error("Invalid DATABASE_URL: unsupported sslmode");
+  }
+  if (!isProduction && (sslMode === "disable" || sslMode === "")) return void 0;
+  if (input.cert && !input.key || !input.cert && input.key) {
+    throw new Error("Invalid DATABASE_SSL_CERT/DATABASE_SSL_KEY: both must be set together");
+  }
+  const options = { rejectUnauthorized: true };
+  if (input.ca) {
+    options.ca = loadPem("DATABASE_SSL_CA", input.ca, "-----BEGIN CERTIFICATE-----");
+  }
+  if (input.cert && input.key) {
+    options.cert = loadPem("DATABASE_SSL_CERT", input.cert, "-----BEGIN CERTIFICATE-----");
+    options.key = loadPem("DATABASE_SSL_KEY", input.key, "PRIVATE KEY-----");
+  }
+  return options;
+};
+
 // server/env.ts
+var parsePositiveInt = (name, raw, fallback) => {
+  const value = raw?.trim();
+  if (!value) return fallback;
+  if (!/^\d+$/.test(value)) {
+    throw new Error(`Invalid ${name}: expected a positive integer`);
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    throw new Error(`Invalid ${name}: expected a positive integer`);
+  }
+  return parsed;
+};
 var blobToken = process.env.BLOB_READ_WRITE_TOKEN?.trim() || "";
-var storageDriver = process.env.STORAGE_DRIVER ?? (blobToken ? "vercel-blob" : "local");
+var rawStorageDriver = process.env.STORAGE_DRIVER?.trim().toLowerCase();
+if (rawStorageDriver && rawStorageDriver !== "local" && rawStorageDriver !== "vercel-blob") {
+  throw new Error("Invalid STORAGE_DRIVER: expected local or vercel-blob");
+}
+var storageDriver = rawStorageDriver ?? (blobToken ? "vercel-blob" : "local");
+var rawBlobAccess = process.env.BLOB_ACCESS?.trim().toLowerCase() || "private";
+if (rawBlobAccess !== "private" && rawBlobAccess !== "public") {
+  throw new Error("Invalid BLOB_ACCESS: expected private or public");
+}
+var rawTrustedProxyHeader = process.env.TRUSTED_PROXY_HEADER?.trim().toLowerCase();
+if (rawTrustedProxyHeader && !/^[a-z0-9-]{1,64}$/.test(rawTrustedProxyHeader)) {
+  throw new Error("Invalid TRUSTED_PROXY_HEADER");
+}
+var databaseSsl = resolveDatabaseSslOptions({
+  nodeEnv: process.env.NODE_ENV ?? "development",
+  databaseUrl: process.env.DATABASE_URL?.trim() || void 0,
+  ca: process.env.DATABASE_SSL_CA?.trim() || void 0,
+  cert: process.env.DATABASE_SSL_CERT?.trim() || void 0,
+  key: process.env.DATABASE_SSL_KEY?.trim() || void 0
+});
+var maxTotalBytes = parsePositiveInt(
+  "UPLOAD_MAX_TOTAL_SIZE",
+  process.env.UPLOAD_MAX_TOTAL_SIZE,
+  32 * 1024 * 1024
+);
 var env = {
   nodeEnv: process.env.NODE_ENV ?? "development",
   isProduction: process.env.NODE_ENV === "production",
   isTest: process.env.NODE_ENV === "test",
   /** Postgres connection string. When absent, an embedded PGlite database is used. */
   databaseUrl: process.env.DATABASE_URL?.trim() || void 0,
+  databaseSsl,
   /** Directory used by the embedded PGlite database (development). */
   pgliteDir: process.env.PGLITE_DIR?.trim() || ".data/pglite",
   appUrl: process.env.APP_URL?.trim() || "http://localhost:5173",
+  trustedProxyHeader: rawTrustedProxyHeader,
   storage: {
     driver: storageDriver,
     blobToken: blobToken || void 0,
+    blobAccess: rawBlobAccess,
     localDir: process.env.LOCAL_STORAGE_DIR?.trim() || ".data/uploads",
     publicPrefix: process.env.LOCAL_STORAGE_PUBLIC_PREFIX?.trim() || "/api/files"
   },
   uploads: {
-    maxFileSizeBytes: Number(process.env.UPLOAD_MAX_FILE_SIZE ?? 8 * 1024 * 1024),
-    maxFilesPerRequest: Number(process.env.UPLOAD_MAX_FILES ?? 8),
-    maxTotalBytes: Number(process.env.UPLOAD_MAX_TOTAL_SIZE ?? 32 * 1024 * 1024),
-    maxDimension: Number(process.env.UPLOAD_MAX_DIMENSION ?? 8e3),
+    maxFileSizeBytes: parsePositiveInt(
+      "UPLOAD_MAX_FILE_SIZE",
+      process.env.UPLOAD_MAX_FILE_SIZE,
+      8 * 1024 * 1024
+    ),
+    maxFilesPerRequest: parsePositiveInt(
+      "UPLOAD_MAX_FILES",
+      process.env.UPLOAD_MAX_FILES,
+      8
+    ),
+    maxTotalBytes,
+    maxDimension: parsePositiveInt(
+      "UPLOAD_MAX_DIMENSION",
+      process.env.UPLOAD_MAX_DIMENSION,
+      8e3
+    ),
     allowedFormats: ["jpeg", "png", "webp", "avif"]
+  },
+  requests: {
+    maxBodyBytes: maxTotalBytes + 1024 * 1024
   },
   session: {
     /** Idle timeout in seconds. */
-    idleTtlSeconds: Number(process.env.SESSION_IDLE_TTL ?? 60 * 60 * 24),
+    idleTtlSeconds: parsePositiveInt(
+      "SESSION_IDLE_TTL",
+      process.env.SESSION_IDLE_TTL,
+      60 * 60 * 24
+    ),
     /** Absolute timeout in seconds. */
-    absoluteTtlSeconds: Number(process.env.SESSION_ABSOLUTE_TTL ?? 60 * 60 * 24 * 30)
+    absoluteTtlSeconds: parsePositiveInt(
+      "SESSION_ABSOLUTE_TTL",
+      process.env.SESSION_ABSOLUTE_TTL,
+      60 * 60 * 24 * 30
+    )
   },
   rateLimit: {
-    loginWindowSeconds: Number(process.env.LOGIN_RATE_WINDOW ?? 15 * 60),
-    loginMaxAttempts: Number(process.env.LOGIN_RATE_MAX ?? 8),
-    contactWindowSeconds: Number(process.env.CONTACT_RATE_WINDOW ?? 10 * 60),
-    contactMaxRequests: Number(process.env.CONTACT_RATE_MAX ?? 5),
-    uploadWindowSeconds: Number(process.env.UPLOAD_RATE_WINDOW ?? 60),
-    uploadMaxRequests: Number(process.env.UPLOAD_RATE_MAX ?? 30)
+    loginWindowSeconds: parsePositiveInt(
+      "LOGIN_RATE_WINDOW",
+      process.env.LOGIN_RATE_WINDOW,
+      15 * 60
+    ),
+    loginMaxAttempts: parsePositiveInt("LOGIN_RATE_MAX", process.env.LOGIN_RATE_MAX, 8),
+    contactWindowSeconds: parsePositiveInt(
+      "CONTACT_RATE_WINDOW",
+      process.env.CONTACT_RATE_WINDOW,
+      10 * 60
+    ),
+    contactMaxRequests: parsePositiveInt(
+      "CONTACT_RATE_MAX",
+      process.env.CONTACT_RATE_MAX,
+      5
+    ),
+    uploadWindowSeconds: parsePositiveInt(
+      "UPLOAD_RATE_WINDOW",
+      process.env.UPLOAD_RATE_WINDOW,
+      60
+    ),
+    uploadMaxRequests: parsePositiveInt(
+      "UPLOAD_RATE_MAX",
+      process.env.UPLOAD_RATE_MAX,
+      30
+    )
   }
 };
 var validateProductionEnv = () => {
@@ -60,6 +189,9 @@ var validateProductionEnv = () => {
     missing.push("BLOB_READ_WRITE_TOKEN");
   }
   if (env.storage.driver === "local") missing.push("STORAGE_DRIVER (local storage is not persistent in production)");
+  if (env.databaseUrl && env.databaseSsl?.rejectUnauthorized !== true) {
+    missing.push("verified DATABASE_SSL configuration");
+  }
   if (missing.length > 0) {
     throw new Error(
       `Invalid production configuration. Missing: ${missing.join(", ")}`
@@ -260,10 +392,9 @@ var makeTxProxy = (runQuery, runExec) => ({
 });
 var createPgDb = async () => {
   const { Pool } = await import("pg");
-  const needsSsl = env.isProduction || /sslmode=require/i.test(env.databaseUrl ?? "");
   const pool = new Pool({
     connectionString: env.databaseUrl,
-    ssl: needsSsl ? { rejectUnauthorized: false } : void 0,
+    ssl: env.databaseSsl,
     max: 5
   });
   return {
@@ -343,39 +474,64 @@ var createPgliteDb = async () => {
 var dbPromise = null;
 var getDb = () => {
   if (!dbPromise) {
-    dbPromise = env.databaseUrl ? createPgDb() : createPgliteDb();
+    const created = env.databaseUrl ? createPgDb() : createPgliteDb();
+    dbPromise = created;
+    created.catch(() => {
+      if (dbPromise === created) dbPromise = null;
+    });
   }
   return dbPromise;
 };
-var runMigrations = async () => {
-  const db = await getDb();
-  await db.query(`
+var readyPromise = null;
+var BOOTSTRAP_LOCK_ID = 1297698895;
+var acquireBootstrapLock = async (db, tx) => {
+  if (db.dialect === "pg") {
+    await tx.query("select pg_advisory_xact_lock($1::bigint)", [BOOTSTRAP_LOCK_ID]);
+  }
+};
+var applyMigrations = async (tx) => {
+  await tx.query(`
     create table if not exists _migrations (
       id text primary key,
       applied_at timestamptz not null default now()
     )
   `);
-  const applied = await db.query("select id from _migrations");
+  const applied = await tx.query("select id from _migrations");
   const appliedIds = new Set(applied.map((row) => row.id));
   for (const migration of migrations) {
     if (appliedIds.has(migration.id)) continue;
-    await db.transaction(async (tx) => {
-      await tx.exec(migration.sql);
-      await tx.query("insert into _migrations (id) values ($1)", [migration.id]);
-    });
+    await tx.exec(migration.sql);
+    await tx.query("insert into _migrations (id) values ($1)", [migration.id]);
   }
 };
 var json = (value) => JSON.stringify(value ?? null);
-var readyPromise = null;
+var sleep = (ms) => new Promise((resolve2) => setTimeout(resolve2, ms));
+var withBootstrapRetry = async (operation, delays = [0, 100, 300]) => {
+  for (let index = 0; index < delays.length; index += 1) {
+    if (delays[index]) await sleep(delays[index]);
+    try {
+      return await operation();
+    } catch (error48) {
+      if (index === delays.length - 1) throw error48;
+    }
+  }
+  throw new Error("Bootstrap retry configuration is empty");
+};
+var runBootstrap = async (onReady) => {
+  const db = await getDb();
+  await db.transaction(async (tx) => {
+    await acquireBootstrapLock(db, tx);
+    await applyMigrations(tx);
+    if (onReady) await onReady(tx);
+  });
+};
 var ensureDatabase = (onReady) => {
   if (!readyPromise) {
-    readyPromise = (async () => {
-      await runMigrations();
-      if (onReady) {
-        const db = await getDb();
-        await onReady(db);
-      }
-    })();
+    const attempt = withBootstrapRetry(() => runBootstrap(onReady));
+    readyPromise = attempt;
+    attempt.catch(() => {
+      if (readyPromise === attempt) readyPromise = null;
+    });
   }
   return readyPromise;
 };
@@ -397,12 +553,29 @@ var badRequest = (message, details) => new AppError(400, "bad_request", message,
 var unauthorized = (message = "Authentication required") => new AppError(401, "unauthorized", message);
 var forbidden = (message = "You do not have access to this resource") => new AppError(403, "forbidden", message);
 var notFound = (message = "Resource not found") => new AppError(404, "not_found", message);
+var payloadTooLarge = (message = "Payload too large") => new AppError(413, "payload_too_large", message);
 
 // server/lib/http.ts
+var normalizeIp = (value) => {
+  const first = value.split(",")[0]?.trim() ?? "";
+  if (!first) return null;
+  const candidate = first.startsWith("[") ? first.slice(1, first.indexOf("]")) : first.includes(".") && first.includes(":") ? first.split(":")[0] : first;
+  return /^[0-9a-f:.]{1,64}$/i.test(candidate ?? "") ? candidate : null;
+};
 var getClientIp = (c) => {
-  const forwarded = c.req.header("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0].trim();
-  return c.req.header("x-real-ip") ?? c.req.header("cf-connecting-ip") ?? c.req.header("x-vercel-forwarded-for") ?? "unknown";
+  const names = [
+    ...env.trustedProxyHeader ? [env.trustedProxyHeader] : [],
+    "x-vercel-forwarded-for",
+    "x-real-ip",
+    "cf-connecting-ip"
+  ];
+  for (const name of names) {
+    const value = c.req.header(name);
+    if (!value) continue;
+    const ip = normalizeIp(value);
+    if (ip) return ip;
+  }
+  return "unknown";
 };
 
 // server/middleware/auth.ts
@@ -14280,12 +14453,15 @@ var resolveSession = async (sessionId) => {
     }
   };
 };
-var revokeSession = async (sessionId) => {
+var revokeSession = async (sessionId, adminId) => {
   const db = await getDb();
-  await db.query(
-    "update sessions set revoked_at = now() where id = $1 and revoked_at is null",
-    [sessionId]
+  const rows = await db.query(
+    `update sessions set revoked_at = now()
+     where id = $1 and admin_id = $2 and revoked_at is null
+     returning id`,
+    [sessionId, adminId]
   );
+  return rows.length > 0;
 };
 var revokeOtherSessions = async (adminId, keepSessionId) => {
   const db = await getDb();
@@ -14392,10 +14568,54 @@ var requireAdmin = async (c, next) => {
   }
   await next();
 };
-var logoutCurrentSession = async (sessionId, c) => {
-  await revokeSession(sessionId);
+var logoutCurrentSession = async (sessionId, adminId, c) => {
+  await revokeSession(sessionId, adminId);
   clearSessionCookie(c);
 };
+
+// server/middleware/body-limit.ts
+var tooLargeRequests = /* @__PURE__ */ new WeakSet();
+var isBodyTooLarge = (c) => tooLargeRequests.has(c);
+var createBodyLimitMiddleware = (maxBytes) => {
+  return async (c, next) => {
+    const method = c.req.method;
+    if (!["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+      await next();
+      return;
+    }
+    const declared = Number(c.req.header("content-length") ?? "0");
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      tooLargeRequests.add(c);
+      throw payloadTooLarge();
+    }
+    const original = c.req.raw;
+    if (!original.body) {
+      await next();
+      return;
+    }
+    let received = 0;
+    const limiter = new TransformStream({
+      transform(chunk, controller) {
+        received += chunk.byteLength;
+        if (received > maxBytes) {
+          tooLargeRequests.add(c);
+          controller.error(payloadTooLarge());
+          return;
+        }
+        controller.enqueue(chunk);
+      }
+    });
+    c.req.raw = new Request(original.url, {
+      method,
+      headers: original.headers,
+      body: original.body.pipeThrough(limiter),
+      duplex: "half"
+    });
+    c.req.bodyCache = {};
+    await next();
+  };
+};
+var bodyLimitMiddleware = createBodyLimitMiddleware(env.requests.maxBodyBytes);
 
 // server/middleware/security.ts
 import { cors } from "hono/cors";
@@ -14441,7 +14661,7 @@ var corsMiddleware = cors({
 });
 
 // server/services/seed.service.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { createHash } from "node:crypto";
 
 // server/data/defaults.ts
 var defaultSettings = {
@@ -14649,116 +14869,127 @@ var defaultProjects = [
 ];
 
 // server/services/seed.service.ts
-var seedDefaults = async (db) => {
+var seededId = (kind, key) => {
+  const hash3 = createHash("sha1").update(`${kind}:${key}`).digest();
+  const bytes = hash3.subarray(0, 16);
+  bytes[6] = bytes[6] & 15 | 80;
+  bytes[8] = bytes[8] & 63 | 128;
+  const hex3 = bytes.toString("hex");
+  return `${hex3.slice(0, 8)}-${hex3.slice(8, 12)}-${hex3.slice(12, 16)}-${hex3.slice(16, 20)}-${hex3.slice(20)}`;
+};
+var seedDefaultsOn = async (db) => {
   const marker = await db.query(
     "select value from settings where key = 'seeded'"
   );
   if (marker.length > 0) return;
-  await db.transaction(async (tx) => {
-    for (const [key, value] of Object.entries(defaultSettings)) {
-      await tx.query(
-        `insert into settings (key, value) values ($1, $2::jsonb)
-         on conflict (key) do nothing`,
-        [key, json(value)]
-      );
-    }
-    for (const page of defaultPages) {
-      await tx.query(
-        `insert into pages (id, title, content, seo_title, seo_description)
-         values ($1, $2, $3::jsonb, $4, $5)
-         on conflict (id) do nothing`,
-        [page.id, page.title, json(page.content), page.seoTitle, page.seoDescription]
-      );
-    }
-    for (const link of defaultNavLinks) {
-      await tx.query(
-        `insert into nav_links (id, label, href, location, external, sort_order, visible)
-         values ($1, $2, $3, $4, $5, $6, $7)`,
-        [
-          randomUUID2(),
-          link.label,
-          link.href,
-          link.location,
-          link.external,
-          link.sortOrder,
-          link.visible
-        ]
-      );
-    }
-    for (const skill of defaultSkills) {
-      await tx.query(
-        `insert into skills (id, name, category, icon, proficiency, sort_order, visible)
-         values ($1, $2, $3, $4, $5, $6, true)`,
-        [
-          randomUUID2(),
-          skill.name,
-          skill.category,
-          skill.icon || null,
-          skill.proficiency,
-          skill.sortOrder
-        ]
-      );
-    }
-    for (const item of defaultExperiences) {
-      await tx.query(
-        `insert into experiences (id, kind, company, position, description, period, link, sort_order, visible)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, true)`,
-        [
-          randomUUID2(),
-          item.kind,
-          item.company,
-          item.position,
-          item.description,
-          item.period,
-          item.link,
-          item.sortOrder
-        ]
-      );
-    }
-    for (const service of defaultServices) {
-      await tx.query(
-        `insert into services (id, title, description, icon, price, sort_order, visible)
-         values ($1, $2, $3, $4, $5, $6, true)`,
-        [
-          randomUUID2(),
-          service.title,
-          service.description,
-          service.icon,
-          service.price,
-          service.sortOrder
-        ]
-      );
-    }
-    for (const project of defaultProjects) {
-      await tx.query(
-        `insert into projects
-           (id, slug, title, summary, description, cover_url, gallery, category, tags,
-            repo_url, live_url, featured, status, sort_order, published_at)
-         values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9::jsonb,$10,$11,$12,$13,$14,
-            case when $13 = 'published' then now() else null end)`,
-        [
-          randomUUID2(),
-          project.slug,
-          project.title,
-          project.summary,
-          project.description,
-          project.coverUrl,
-          json(project.gallery),
-          project.category,
-          json(project.tags),
-          project.repoUrl,
-          project.liveUrl,
-          project.featured,
-          project.status,
-          project.sortOrder
-        ]
-      );
-    }
-    await tx.query(
-      `insert into settings (key, value) values ('seeded', 'true'::jsonb)
-       on conflict (key) do nothing`
+  for (const [key, value] of Object.entries(defaultSettings)) {
+    await db.query(
+      `insert into settings (key, value) values ($1, $2::jsonb)
+       on conflict (key) do nothing`,
+      [key, json(value)]
     );
-  });
+  }
+  for (const page of defaultPages) {
+    await db.query(
+      `insert into pages (id, title, content, seo_title, seo_description)
+       values ($1, $2, $3::jsonb, $4, $5)
+       on conflict (id) do nothing`,
+      [page.id, page.title, json(page.content), page.seoTitle, page.seoDescription]
+    );
+  }
+  for (const link of defaultNavLinks) {
+    await db.query(
+      `insert into nav_links (id, label, href, location, external, sort_order, visible)
+       values ($1, $2, $3, $4, $5, $6, $7)
+       on conflict (id) do nothing`,
+      [
+        seededId("nav", `${link.location}:${link.label}`),
+        link.label,
+        link.href,
+        link.location,
+        link.external,
+        link.sortOrder,
+        link.visible
+      ]
+    );
+  }
+  for (const skill of defaultSkills) {
+    await db.query(
+      `insert into skills (id, name, category, icon, proficiency, sort_order, visible)
+       values ($1, $2, $3, $4, $5, $6, true)
+       on conflict (id) do nothing`,
+      [
+        seededId("skill", skill.name),
+        skill.name,
+        skill.category,
+        skill.icon || null,
+        skill.proficiency,
+        skill.sortOrder
+      ]
+    );
+  }
+  for (const item of defaultExperiences) {
+    await db.query(
+      `insert into experiences (id, kind, company, position, description, period, link, sort_order, visible)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, true)
+       on conflict (id) do nothing`,
+      [
+        seededId("experience", `${item.kind}:${item.company}`),
+        item.kind,
+        item.company,
+        item.position,
+        item.description,
+        item.period,
+        item.link,
+        item.sortOrder
+      ]
+    );
+  }
+  for (const service of defaultServices) {
+    await db.query(
+      `insert into services (id, title, description, icon, price, sort_order, visible)
+       values ($1, $2, $3, $4, $5, $6, true)
+       on conflict (id) do nothing`,
+      [
+        seededId("service", service.title),
+        service.title,
+        service.description,
+        service.icon,
+        service.price,
+        service.sortOrder
+      ]
+    );
+  }
+  for (const project of defaultProjects) {
+    await db.query(
+      `insert into projects
+         (id, slug, title, summary, description, cover_url, gallery, category, tags,
+          repo_url, live_url, featured, status, sort_order, published_at)
+       values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9::jsonb,$10,$11,$12,$13,$14,
+          case when $13 = 'published' then now() else null end)
+       on conflict (slug) do nothing`,
+      [
+        seededId("project", project.slug),
+        project.slug,
+        project.title,
+        project.summary,
+        project.description,
+        project.coverUrl,
+        json(project.gallery),
+        project.category,
+        json(project.tags),
+        project.repoUrl,
+        project.liveUrl,
+        project.featured,
+        project.status,
+        project.sortOrder
+      ]
+    );
+  }
+  await db.query(
+    `insert into settings (key, value) values ('seeded', 'true'::jsonb)
+     on conflict (key) do nothing`
+  );
 };
 
 // server/routes/audit.ts
@@ -14770,6 +15001,7 @@ var parseJson = async (c, schema) => {
   try {
     body = await c.req.json();
   } catch {
+    if (isBodyTooLarge(c)) throw payloadTooLarge();
     throw badRequest("Invalid JSON body");
   }
   const result = schema.safeParse(body);
@@ -14913,7 +15145,7 @@ authRoutes.get("/me", requireAdmin, (c) => {
 });
 authRoutes.post("/logout", requireAdmin, async (c) => {
   const session = c.get("session");
-  await logoutCurrentSession(session.sessionId, c);
+  await logoutCurrentSession(session.sessionId, session.admin.id, c);
   await recordAudit({
     adminId: session.admin.id,
     adminEmail: session.admin.email,
@@ -14981,7 +15213,8 @@ authRoutes.get("/sessions", requireAdmin, async (c) => {
 authRoutes.delete("/sessions/:id", requireAdmin, async (c) => {
   const session = c.get("session");
   const targetId = c.req.param("id");
-  await revokeSession(targetId);
+  const revoked = await revokeSession(targetId, session.admin.id);
+  if (!revoked) throw new AppError(404, "not_found", "Session not found");
   await recordAudit({
     adminId: session.admin.id,
     adminEmail: session.admin.email,
@@ -14996,8 +15229,127 @@ authRoutes.delete("/sessions/:id", requireAdmin, async (c) => {
 // server/routes/content.ts
 import { Hono as Hono3 } from "hono";
 
+// server/lib/urls.ts
+var hasControlChars = (value) => Array.from(value).some((char) => {
+  const code = char.charCodeAt(0);
+  return code <= 31 || code === 127;
+});
+var PLAIN_TOKEN = /^[a-z0-9][a-z0-9._-]*$/i;
+var MAILTO = /^mailto:[^\s@]+@[^\s@]+\.[^\s@]+$/i;
+var TEL = /^tel:\+?[0-9][0-9\s().-]{3,24}$/i;
+var BASE = "https://cms.invalid";
+var URL_LIKE_KEYS = /* @__PURE__ */ new Set([
+  "href",
+  "link",
+  "links",
+  "url",
+  "urls",
+  "coverurl",
+  "gallery",
+  "repo",
+  "repourl",
+  "live",
+  "liveurl",
+  "image",
+  "images",
+  "icon",
+  "logo",
+  "avatar",
+  "ogimage",
+  "website",
+  "github",
+  "linkedin",
+  "twitter",
+  "instagram",
+  "facebook",
+  "youtube",
+  "social"
+]);
+var isSafeHttpUrl = (value, allowHttp) => {
+  try {
+    const parsed = new URL(value);
+    const expected = allowHttp ? ["https:", "http:"] : ["https:"];
+    return expected.includes(parsed.protocol) && Boolean(parsed.hostname) && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+};
+var isSafeRelativeUrl = (value) => {
+  if (value.includes("..") || value.includes("<") || value.includes(">")) return false;
+  try {
+    const parsed = new URL(value, BASE);
+    return parsed.origin === BASE && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+};
+var isSafeCmsUrl = (raw, options = {}) => {
+  if (typeof raw !== "string") return false;
+  const value = raw.trim();
+  if (!value || value.length > 1e3 || hasControlChars(value) || value.includes("\\")) {
+    return false;
+  }
+  const schemeMatch = /^([a-z][a-z0-9+.-]*):/i.exec(value);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase();
+    if (scheme === "https") return isSafeHttpUrl(value, false);
+    if (scheme === "http") return options.allowHttp === true && isSafeHttpUrl(value, true);
+    if (scheme === "mailto") return MAILTO.test(value);
+    if (scheme === "tel") return TEL.test(value);
+    return false;
+  }
+  if (value.startsWith("//")) return false;
+  if (value.startsWith("/") || value.startsWith("#") || value.startsWith("?")) {
+    return isSafeRelativeUrl(value);
+  }
+  if (options.allowPlainToken && PLAIN_TOKEN.test(value)) return true;
+  return isSafeRelativeUrl(value);
+};
+var isUrlLikeValue = (key, value) => {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (URL_LIKE_KEYS.has(key.toLowerCase())) return true;
+  return /^[a-z][a-z0-9+.-]*:/i.test(trimmed) || trimmed.startsWith("/") || trimmed.startsWith("#") || trimmed.startsWith("?");
+};
+var assertSafeUrlLikeValues = (value) => {
+  const walk = (node, key) => {
+    if (typeof node === "string") {
+      if (isUrlLikeValue(key, node) && !isSafeCmsUrl(node, { allowPlainToken: true })) {
+        throw badRequest(`Invalid URL in field: ${key}`);
+      }
+      return;
+    }
+    if (Array.isArray(node)) {
+      node.forEach((entry) => walk(entry, key));
+      return;
+    }
+    if (node && typeof node === "object") {
+      for (const [childKey, childValue] of Object.entries(node)) {
+        walk(childValue, childKey);
+      }
+    }
+  };
+  walk(value, "");
+};
+var sanitizeUrlLikeValues = (value, fallback = "#") => {
+  const walk = (node, key) => {
+    if (typeof node === "string") {
+      if (!isUrlLikeValue(key, node)) return node;
+      return isSafeCmsUrl(node, { allowPlainToken: true }) ? node.trim() : fallback;
+    }
+    if (Array.isArray(node)) return node.map((entry) => walk(entry, key));
+    if (node && typeof node === "object") {
+      return Object.fromEntries(
+        Object.entries(node).map(([childKey, childValue]) => [childKey, walk(childValue, childKey)])
+      );
+    }
+    return node;
+  };
+  return walk(value, "");
+};
+
 // server/services/collection.service.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID2 } from "node:crypto";
 var createCollection = (config2) => {
   const { table, fields } = config2;
   const orderBy = config2.orderBy ?? "sort_order asc, created_at asc";
@@ -15043,7 +15395,7 @@ var createCollection = (config2) => {
       const db = await getDb();
       const data = pickWritable(input);
       const columns = ["id", ...data.map(([column]) => column)];
-      const params = [randomUUID3(), ...data.map(([, value]) => value)];
+      const params = [randomUUID2(), ...data.map(([, value]) => value)];
       const placeholders = params.map((_, index) => `$${index + 1}`);
       const rows = await db.query(
         `insert into ${table} (${columns.join(", ")})
@@ -15097,10 +15449,15 @@ var createCollection = (config2) => {
 // server/services/content.service.ts
 var nullableText = (max) => external_exports.string().trim().max(max).nullable().optional().transform((v) => v === "" ? null : v ?? null);
 var sortOrder = external_exports.number().int().min(0).max(1e5).optional();
+var cmsUrl = external_exports.string().trim().min(1).max(1e3).refine(isSafeCmsUrl, "Enter a valid internal path or https:// URL");
+var nullableCmsUrl = (allowPlainToken = false) => external_exports.string().trim().max(1e3).refine(
+  (value) => value === "" || isSafeCmsUrl(value, { allowPlainToken }),
+  "Enter a valid internal path or https:// URL"
+).nullable().optional().transform((value) => value || null);
 var skillSchema = external_exports.object({
   name: external_exports.string().trim().min(1).max(80),
   category: external_exports.string().trim().max(60).default("General"),
-  icon: nullableText(400),
+  icon: nullableCmsUrl(true),
   description: nullableText(400),
   proficiency: external_exports.number().int().min(0).max(100).nullable().optional(),
   sortOrder,
@@ -15113,7 +15470,7 @@ var experienceSchema = external_exports.object({
   description: nullableText(2e3),
   period: nullableText(80),
   kind: external_exports.enum(["work", "education"]).default("work"),
-  link: nullableText(500),
+  link: nullableCmsUrl(),
   sortOrder,
   visible: external_exports.boolean().default(true)
 });
@@ -15129,7 +15486,7 @@ var serviceSchema = external_exports.object({
 var serviceUpdateSchema = serviceSchema.partial();
 var navSchema = external_exports.object({
   label: external_exports.string().trim().min(1).max(60),
-  href: external_exports.string().trim().min(1).max(1e3),
+  href: cmsUrl,
   location: external_exports.enum(["header", "footer", "social"]).default("header"),
   external: external_exports.boolean().default(false),
   sortOrder,
@@ -15221,6 +15578,7 @@ var updatePage = async (id, input) => {
   if (!PAGE_IDS.includes(id)) {
     throw badRequest("Unknown page");
   }
+  assertSafeUrlLikeValues(input.content);
   const db = await getDb();
   const rows = await db.query(
     `update pages set
@@ -15252,6 +15610,7 @@ var updateSetting = async (key, value) => {
   if (!SETTING_KEYS.includes(key)) {
     throw badRequest("Unknown settings key");
   }
+  assertSafeUrlLikeValues(value);
   const db = await getDb();
   const rows = await db.query(
     `insert into settings (key, value, updated_at) values ($1, $2::jsonb, now())
@@ -15448,11 +15807,25 @@ dashboardRoutes.get("/stats", async (c) => c.json(await getDashboardStats()));
 // server/routes/files.ts
 import { Hono as Hono5 } from "hono";
 
+// server/services/media.service.ts
+import { randomUUID as randomUUID3 } from "node:crypto";
+import sharp from "sharp";
+
 // server/storage/local.ts
 import { mkdir, rm, writeFile, readFile } from "node:fs/promises";
 import { dirname, join, normalize, resolve, sep } from "node:path";
+
+// server/storage/keys.ts
+var MEDIA_KEY = /^media\/\d{4}\/(0[1-9]|1[0-2])\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(jpeg|jpg|png|webp|avif)$/i;
+var isSafeStorageKey = (key) => MEDIA_KEY.test(key);
+var assertSafeStorageKey = (key) => {
+  if (!isSafeStorageKey(key)) throw new Error("Invalid storage key");
+};
+
+// server/storage/local.ts
 var baseDir = resolve(process.cwd(), env.storage.localDir);
 var resolveLocalPath = (key) => {
+  assertSafeStorageKey(key);
   const safeKey = normalize(key).replace(/^([.]{2}[/\\])+/, "");
   const full = resolve(baseDir, safeKey);
   if (full !== baseDir && !full.startsWith(baseDir + sep)) {
@@ -15482,14 +15855,14 @@ var localStorage = {
 
 // server/storage/vercel-blob.ts
 import { del, get, put } from "@vercel/blob";
-var blobAccess = process.env.BLOB_ACCESS?.trim() === "public" ? "public" : "private";
 var blobStorage = {
   name: "vercel-blob",
   async put({ key, body, contentType }) {
+    assertSafeStorageKey(key);
     let result;
     try {
       result = await put(key, body, {
-        access: blobAccess,
+        access: env.storage.blobAccess,
         contentType,
         addRandomSuffix: false,
         token: env.storage.blobToken
@@ -15500,10 +15873,11 @@ var blobStorage = {
         { cause: error48 }
       );
     }
-    const url2 = blobAccess === "public" ? result.url : `${env.storage.publicPrefix}/${key}`;
+    const url2 = env.storage.blobAccess === "public" ? result.url : `${env.storage.publicPrefix}/${key}`;
     return { key, url: url2 };
   },
   async delete(key) {
+    assertSafeStorageKey(key);
     try {
       await del(key, { token: env.storage.blobToken });
     } catch (error48) {
@@ -15517,8 +15891,9 @@ var blobStorage = {
     return key;
   },
   async read(key) {
+    assertSafeStorageKey(key);
     const result = await get(key, {
-      access: blobAccess,
+      access: env.storage.blobAccess,
       token: env.storage.blobToken
     });
     if (!result || result.statusCode !== 200 || !result.stream) {
@@ -15545,44 +15920,7 @@ var buildStorageKey = (extension) => {
   return `media/${yyyy}/${mm}/${id}.${extension}`;
 };
 
-// server/routes/files.ts
-var CONTENT_TYPES = {
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  png: "image/png",
-  webp: "image/webp",
-  avif: "image/avif",
-  gif: "image/gif",
-  svg: "image/svg+xml"
-};
-var contentTypeFor = (key) => {
-  const extension = key.split(".").pop()?.toLowerCase() ?? "";
-  return CONTENT_TYPES[extension] ?? "application/octet-stream";
-};
-var filesRoutes = new Hono5();
-filesRoutes.get("/:key{.+}", async (c) => {
-  const storage = getStorage();
-  if (!storage.read) {
-    return c.notFound();
-  }
-  const key = c.req.param("key");
-  try {
-    const buffer = await storage.read(key);
-    return c.body(new Uint8Array(buffer), 200, {
-      "Content-Type": contentTypeFor(key),
-      "Cache-Control": "public, max-age=31536000, immutable"
-    });
-  } catch {
-    return c.notFound();
-  }
-});
-
-// server/routes/media.ts
-import { Hono as Hono6 } from "hono";
-
 // server/services/media.service.ts
-import { randomUUID as randomUUID4 } from "node:crypto";
-import sharp from "sharp";
 var mapMedia = (row) => ({
   id: row.id,
   url: row.url,
@@ -15653,7 +15991,7 @@ var storeImage = async (input) => {
     throw error48;
   });
   const db = await getDb();
-  const id = randomUUID4();
+  const id = randomUUID3();
   const safeName = input.file.originalName.replace(/[^\w.-]+/g, "_").slice(0, 120) || "image";
   const rows = await db.query(
     `insert into media
@@ -15711,6 +16049,11 @@ var getMedia = async (id) => {
   const rows = await db.query("select * from media where id = $1", [id]);
   return rows[0] ? mapMedia(rows[0]) : null;
 };
+var findMediaByStorageKey = async (key) => {
+  const db = await getDb();
+  const rows = await db.query("select * from media where storage_key = $1", [key]);
+  return rows[0] ? mapMedia(rows[0]) : null;
+};
 var isMediaReferenced = async (url2) => {
   const db = await getDb();
   const rows = await db.query(
@@ -15744,7 +16087,46 @@ var deleteMedia = async (id) => {
   await db.query("delete from media where id = $1", [id]);
 };
 
+// server/routes/files.ts
+var CONTENT_TYPES = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  avif: "image/avif",
+  gif: "image/gif",
+  svg: "image/svg+xml"
+};
+var contentTypeFor = (key) => {
+  const extension = key.split(".").pop()?.toLowerCase() ?? "";
+  return CONTENT_TYPES[extension] ?? "application/octet-stream";
+};
+var filesRoutes = new Hono5();
+filesRoutes.get("/:key{.+}", async (c) => {
+  const key = c.req.param("key");
+  if (!isSafeStorageKey(key)) throw notFound("File not found");
+  const isPrivateBlob = env.storage.driver === "vercel-blob" && env.storage.blobAccess === "private";
+  if (isPrivateBlob && !c.get("admin")) {
+    throw unauthorized("Authentication required for private media");
+  }
+  const media = await findMediaByStorageKey(key);
+  if (!media) throw notFound("File not found");
+  const storage = getStorage();
+  if (!storage.read) throw notFound("File not found");
+  try {
+    const buffer = await storage.read(key);
+    const cacheControl = env.storage.driver === "vercel-blob" && env.storage.blobAccess === "public" ? "public, max-age=31536000, immutable" : "private, no-store";
+    return c.body(new Uint8Array(buffer), 200, {
+      "Content-Type": media.mimeType || contentTypeFor(key),
+      "Cache-Control": cacheControl
+    });
+  } catch {
+    throw notFound("File not found");
+  }
+});
+
 // server/routes/media.ts
+import { Hono as Hono6 } from "hono";
 var listQuerySchema = external_exports.object({
   page: external_exports.coerce.number().int().min(1).optional(),
   pageSize: external_exports.coerce.number().int().min(1).max(100).optional(),
@@ -15770,7 +16152,13 @@ mediaRoutes.post("/", async (c) => {
     env.rateLimit.uploadMaxRequests,
     env.rateLimit.uploadWindowSeconds
   );
-  const body = await c.req.parseBody();
+  let body;
+  try {
+    body = await c.req.parseBody();
+  } catch {
+    if (isBodyTooLarge(c)) throw payloadTooLarge();
+    throw badRequest("Invalid multipart body");
+  }
   const raw = body["file"];
   const files = (Array.isArray(raw) ? raw : [raw]).filter(
     (entry) => entry instanceof File
@@ -15820,7 +16208,7 @@ mediaRoutes.delete("/:id", async (c) => {
 import { Hono as Hono7 } from "hono";
 
 // server/services/messages.service.ts
-import { randomUUID as randomUUID5 } from "node:crypto";
+import { randomUUID as randomUUID4 } from "node:crypto";
 var mapMessage = (row) => ({
   id: row.id,
   name: row.name,
@@ -15837,7 +16225,7 @@ var createMessage = async (input) => {
     `insert into messages (id, name, email, subject, body, ip)
      values ($1,$2,$3,$4,$5,$6)
      returning *`,
-    [randomUUID5(), input.name, input.email, input.subject, input.body, input.ip]
+    [randomUUID4(), input.name, input.email, input.subject, input.body, input.ip]
   );
   return mapMessage(rows[0]);
 };
@@ -15950,12 +16338,10 @@ messagesRoutes.delete("/:id", async (c) => {
 import { Hono as Hono8 } from "hono";
 
 // server/services/projects.service.ts
-import { randomUUID as randomUUID6 } from "node:crypto";
+import { randomUUID as randomUUID5 } from "node:crypto";
 var slugSchema = external_exports.string().trim().toLowerCase().min(1, "Slug is required").max(80, "Slug is too long").regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Slug may contain lowercase letters, numbers and hyphens");
-var urlOrNull = external_exports.string().trim().max(2048).refine(
-  (value) => value === "" || /^https?:\/\/.+/i.test(value) || value.startsWith("/"),
-  "Enter a valid URL"
-).nullable().optional().transform((value) => value ? value : null);
+var urlOrNull = external_exports.string().trim().max(1e3).refine((value) => value === "" || isSafeCmsUrl(value), "Enter a valid URL").nullable().optional().transform((value) => value ? value : null);
+var gallerySchema = external_exports.array(external_exports.string().trim().max(1e3).refine(isSafeCmsUrl, "Enter a valid URL")).max(30).default([]);
 var projectInputSchema = external_exports.object({
   title: external_exports.string().trim().min(2, "Title is required").max(160),
   slug: slugSchema.optional(),
@@ -15963,7 +16349,7 @@ var projectInputSchema = external_exports.object({
   description: external_exports.string().trim().max(2e4).default(""),
   coverUrl: urlOrNull,
   coverMediaId: external_exports.string().uuid().nullable().optional(),
-  gallery: external_exports.array(external_exports.string().trim().max(2048)).max(30).default([]),
+  gallery: gallerySchema,
   category: external_exports.string().trim().max(80).default("General"),
   tags: external_exports.array(external_exports.string().trim().min(1).max(40)).max(30).default([]),
   repoUrl: urlOrNull,
@@ -16083,7 +16469,7 @@ var createProject = async (input) => {
   const db = await getDb();
   const baseSlug = input.slug ? slugSchema.parse(input.slug) : slugify2(input.title);
   const slug = await ensureUniqueSlug(baseSlug);
-  const id = randomUUID6();
+  const id = randomUUID5();
   const sortOrder2 = input.sortOrder ?? Date.now() % 1e5;
   const rows = await db.query(
     `insert into projects
@@ -16337,18 +16723,23 @@ var getPublicContent = async () => {
     servicesCollection.list({ visible: true }),
     listPublishedProjects()
   ]);
+  const safe = (value) => sanitizeUrlLikeValues(value);
   return {
-    settings,
+    settings: safe(settings),
     pages: {
-      home: home?.content ?? null,
-      about: about?.content ?? null,
-      contact: contact?.content ?? null
+      home: safe(home?.content ?? null),
+      about: safe(about?.content ?? null),
+      contact: safe(contact?.content ?? null)
     },
-    nav: { header, footer, social },
-    skills,
-    experiences,
-    services,
-    projects
+    nav: {
+      header: safe(header),
+      footer: safe(footer),
+      social: safe(social)
+    },
+    skills: safe(skills),
+    experiences: safe(experiences),
+    services: safe(services),
+    projects: safe(projects)
   };
 };
 
@@ -16412,10 +16803,9 @@ var createApp = () => {
   const app2 = new Hono10();
   app2.use("*", securityHeaders);
   app2.use("*", corsMiddleware);
+  app2.use("*", bodyLimitMiddleware);
   app2.use("*", async (_c, next) => {
-    await ensureDatabase(async (db) => {
-      await seedDefaults(db);
-    });
+    await ensureDatabase(seedDefaultsOn);
     await next();
   });
   app2.use("*", attachSession);

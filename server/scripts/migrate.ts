@@ -5,12 +5,10 @@
  */
 
 import { ensureDatabase, resetDb } from '../db';
-import { seedDefaults } from '../services/seed.service';
+import { seedDefaultsOn } from '../services/seed.service';
 
 const run = async () => {
-  await ensureDatabase(async (db) => {
-    await seedDefaults(db);
-  });
+  await ensureDatabase(seedDefaultsOn);
   console.log('Database is up to date.');
 };
 

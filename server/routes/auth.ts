@@ -92,7 +92,7 @@ authRoutes.get('/me', requireAdmin, (c) => {
 
 authRoutes.post('/logout', requireAdmin, async (c) => {
   const session = c.get('session')!;
-  await logoutCurrentSession(session.sessionId, c);
+  await logoutCurrentSession(session.sessionId, session.admin.id, c);
   await recordAudit({
     adminId: session.admin.id,
     adminEmail: session.admin.email,
@@ -178,7 +178,8 @@ authRoutes.delete('/sessions/:id', requireAdmin, async (c) => {
   const session = c.get('session')!;
   const targetId = c.req.param('id');
 
-  await revokeSession(targetId);
+  const revoked = await revokeSession(targetId, session.admin.id);
+  if (!revoked) throw new AppError(404, 'not_found', 'Session not found');
 
   await recordAudit({
     adminId: session.admin.id,

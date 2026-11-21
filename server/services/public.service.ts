@@ -17,6 +17,7 @@ import {
   type ServiceItem,
   type Skill,
 } from './content.service';
+import { sanitizeUrlLikeValues } from '../lib/urls';
 import { listPublishedProjects, type Project } from './projects.service';
 
 export type PublicContent = {
@@ -56,18 +57,24 @@ export const getPublicContent = async (): Promise<PublicContent> => {
       listPublishedProjects(),
     ]);
 
+  const safe = <T>(value: T): T => sanitizeUrlLikeValues(value) as T;
+
   return {
-    settings,
+    settings: safe(settings),
     pages: {
-      home: home?.content ?? null,
-      about: about?.content ?? null,
-      contact: contact?.content ?? null,
+      home: safe(home?.content ?? null),
+      about: safe(about?.content ?? null),
+      contact: safe(contact?.content ?? null),
     },
-    nav: { header, footer, social },
-    skills,
-    experiences,
-    services,
-    projects,
+    nav: {
+      header: safe(header),
+      footer: safe(footer),
+      social: safe(social),
+    },
+    skills: safe(skills),
+    experiences: safe(experiences),
+    services: safe(services),
+    projects: safe(projects),
   };
 };
 

@@ -9,7 +9,7 @@
 import { ensureDatabase, resetDb } from '../db';
 import { emailSchema, passwordSchema } from '../services/password';
 import { createAdmin, findAdminByEmail } from '../services/auth.service';
-import { seedDefaults } from '../services/seed.service';
+import { seedDefaultsOn } from '../services/seed.service';
 
 const run = async () => {
   const email = (process.env.ADMIN_EMAIL ?? '').trim().toLowerCase();
@@ -26,9 +26,7 @@ const run = async () => {
     throw new Error(parsedPassword.error.issues[0]?.message ?? 'Invalid ADMIN_PASSWORD');
   }
 
-  await ensureDatabase(async (db) => {
-    await seedDefaults(db);
-  });
+  await ensureDatabase(seedDefaultsOn);
 
   if (await findAdminByEmail(parsedEmail.data)) {
     throw new Error('An administrator with this email already exists');

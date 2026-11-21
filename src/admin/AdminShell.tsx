@@ -13,7 +13,9 @@ const MessagesPage = lazy(() => import('./pages/MessagesPage').then((m) => ({ de
 const ContentPage = lazy(() => import('./pages/ContentPage').then((m) => ({ default: m.ContentPage })));
 const AuditPage = lazy(() => import('./pages/AuditPage').then((m) => ({ default: m.AuditPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
-const ContactTestPage = lazy(() => import('./pages/ContactTestPage').then((m) => ({ default: m.ContactTestPage })));
+const ContactTestPage = import.meta.env.DEV
+  ? lazy(() => import('./pages/ContactTestPage').then((m) => ({ default: m.ContactTestPage })))
+  : null;
 
 export const AdminShell = () => (
   <Routes>
@@ -29,7 +31,7 @@ export const AdminShell = () => (
         <Route path='content' element={<ContentPage />} />
         <Route path='audit' element={<AuditPage />} />
         <Route path='settings' element={<SettingsPage />} />
-        <Route path='contact-test' element={<ContactTestPage />} />
+        {ContactTestPage ? <Route path='contact-test' element={<ContactTestPage />} /> : null}
         <Route path='*' element={<Navigate to='.' replace />} />
       </Route>
     </Route>

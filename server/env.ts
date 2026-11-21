@@ -3,13 +3,61 @@
  * Fails closed in production when required configuration is missing.
  */
 
+import type { ConnectionOptions as TlsConnectionOptions } from 'node:tls';
+import { resolveDatabaseSslOptions } from './lib/db-ssl';
+
 export type StorageDriver = 'local' | 'vercel-blob';
+
+export const parsePositiveInt = (
+  name: string,
+  raw: string | undefined,
+  fallback: number,
+): number => {
+  const value = raw?.trim();
+  if (!value) return fallback;
+  if (!/^\d+$/.test(value)) {
+    throw new Error(`Invalid ${name}: expected a positive integer`);
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    throw new Error(`Invalid ${name}: expected a positive integer`);
+  }
+  return parsed;
+};
 
 const blobToken = process.env.BLOB_READ_WRITE_TOKEN?.trim() || '';
 
-const storageDriver: 'local' | 'vercel-blob' =
-  (process.env.STORAGE_DRIVER as 'local' | 'vercel-blob' | undefined) ??
-  (blobToken ? 'vercel-blob' : 'local');
+const rawStorageDriver = process.env.STORAGE_DRIVER?.trim().toLowerCase();
+if (rawStorageDriver && rawStorageDriver !== 'local' && rawStorageDriver !== 'vercel-blob') {
+  throw new Error('Invalid STORAGE_DRIVER: expected local or vercel-blob');
+}
+
+const storageDriver: StorageDriver =
+  (rawStorageDriver as StorageDriver | undefined) ?? (blobToken ? 'vercel-blob' : 'local');
+
+const rawBlobAccess = process.env.BLOB_ACCESS?.trim().toLowerCase() || 'private';
+if (rawBlobAccess !== 'private' && rawBlobAccess !== 'public') {
+  throw new Error('Invalid BLOB_ACCESS: expected private or public');
+}
+
+const rawTrustedProxyHeader = process.env.TRUSTED_PROXY_HEADER?.trim().toLowerCase();
+if (rawTrustedProxyHeader && !/^[a-z0-9-]{1,64}$/.test(rawTrustedProxyHeader)) {
+  throw new Error('Invalid TRUSTED_PROXY_HEADER');
+}
+
+const databaseSsl = resolveDatabaseSslOptions({
+  nodeEnv: process.env.NODE_ENV ?? 'development',
+  databaseUrl: process.env.DATABASE_URL?.trim() || undefined,
+  ca: process.env.DATABASE_SSL_CA?.trim() || undefined,
+  cert: process.env.DATABASE_SSL_CERT?.trim() || undefined,
+  key: process.env.DATABASE_SSL_KEY?.trim() || undefined,
+});
+
+const maxTotalBytes = parsePositiveInt(
+  'UPLOAD_MAX_TOTAL_SIZE',
+  process.env.UPLOAD_MAX_TOTAL_SIZE,
+  32 * 1024 * 1024,
+);
 
 export const env = {
   nodeEnv: process.env.NODE_ENV ?? 'development',
@@ -18,41 +66,88 @@ export const env = {
 
   /** Postgres connection string. When absent, an embedded PGlite database is used. */
   databaseUrl: process.env.DATABASE_URL?.trim() || undefined,
+  databaseSsl: databaseSsl as TlsConnectionOptions | undefined,
   /** Directory used by the embedded PGlite database (development). */
   pgliteDir:
     process.env.PGLITE_DIR?.trim() || '.data/pglite',
 
   appUrl: process.env.APP_URL?.trim() || 'http://localhost:5173',
+  trustedProxyHeader: rawTrustedProxyHeader,
 
   storage: {
     driver: storageDriver,
     blobToken: blobToken || undefined,
+    blobAccess: rawBlobAccess as 'private' | 'public',
     localDir: process.env.LOCAL_STORAGE_DIR?.trim() || '.data/uploads',
     publicPrefix: process.env.LOCAL_STORAGE_PUBLIC_PREFIX?.trim() || '/api/files',
   },
 
   uploads: {
-    maxFileSizeBytes: Number(process.env.UPLOAD_MAX_FILE_SIZE ?? 8 * 1024 * 1024),
-    maxFilesPerRequest: Number(process.env.UPLOAD_MAX_FILES ?? 8),
-    maxTotalBytes: Number(process.env.UPLOAD_MAX_TOTAL_SIZE ?? 32 * 1024 * 1024),
-    maxDimension: Number(process.env.UPLOAD_MAX_DIMENSION ?? 8000),
+    maxFileSizeBytes: parsePositiveInt(
+      'UPLOAD_MAX_FILE_SIZE',
+      process.env.UPLOAD_MAX_FILE_SIZE,
+      8 * 1024 * 1024,
+    ),
+    maxFilesPerRequest: parsePositiveInt(
+      'UPLOAD_MAX_FILES',
+      process.env.UPLOAD_MAX_FILES,
+      8,
+    ),
+    maxTotalBytes,
+    maxDimension: parsePositiveInt(
+      'UPLOAD_MAX_DIMENSION',
+      process.env.UPLOAD_MAX_DIMENSION,
+      8000,
+    ),
     allowedFormats: ['jpeg', 'png', 'webp', 'avif'] as const,
+  },
+
+  requests: {
+    maxBodyBytes: maxTotalBytes + 1024 * 1024,
   },
 
   session: {
     /** Idle timeout in seconds. */
-    idleTtlSeconds: Number(process.env.SESSION_IDLE_TTL ?? 60 * 60 * 24),
+    idleTtlSeconds: parsePositiveInt(
+      'SESSION_IDLE_TTL',
+      process.env.SESSION_IDLE_TTL,
+      60 * 60 * 24,
+    ),
     /** Absolute timeout in seconds. */
-    absoluteTtlSeconds: Number(process.env.SESSION_ABSOLUTE_TTL ?? 60 * 60 * 24 * 30),
+    absoluteTtlSeconds: parsePositiveInt(
+      'SESSION_ABSOLUTE_TTL',
+      process.env.SESSION_ABSOLUTE_TTL,
+      60 * 60 * 24 * 30,
+    ),
   },
 
   rateLimit: {
-    loginWindowSeconds: Number(process.env.LOGIN_RATE_WINDOW ?? 15 * 60),
-    loginMaxAttempts: Number(process.env.LOGIN_RATE_MAX ?? 8),
-    contactWindowSeconds: Number(process.env.CONTACT_RATE_WINDOW ?? 10 * 60),
-    contactMaxRequests: Number(process.env.CONTACT_RATE_MAX ?? 5),
-    uploadWindowSeconds: Number(process.env.UPLOAD_RATE_WINDOW ?? 60),
-    uploadMaxRequests: Number(process.env.UPLOAD_RATE_MAX ?? 30),
+    loginWindowSeconds: parsePositiveInt(
+      'LOGIN_RATE_WINDOW',
+      process.env.LOGIN_RATE_WINDOW,
+      15 * 60,
+    ),
+    loginMaxAttempts: parsePositiveInt('LOGIN_RATE_MAX', process.env.LOGIN_RATE_MAX, 8),
+    contactWindowSeconds: parsePositiveInt(
+      'CONTACT_RATE_WINDOW',
+      process.env.CONTACT_RATE_WINDOW,
+      10 * 60,
+    ),
+    contactMaxRequests: parsePositiveInt(
+      'CONTACT_RATE_MAX',
+      process.env.CONTACT_RATE_MAX,
+      5,
+    ),
+    uploadWindowSeconds: parsePositiveInt(
+      'UPLOAD_RATE_WINDOW',
+      process.env.UPLOAD_RATE_WINDOW,
+      60,
+    ),
+    uploadMaxRequests: parsePositiveInt(
+      'UPLOAD_RATE_MAX',
+      process.env.UPLOAD_RATE_MAX,
+      30,
+    ),
   },
 } as const;
 
@@ -66,6 +161,9 @@ export const validateProductionEnv = () => {
     missing.push('BLOB_READ_WRITE_TOKEN');
   }
   if (env.storage.driver === 'local') missing.push('STORAGE_DRIVER (local storage is not persistent in production)');
+  if (env.databaseUrl && env.databaseSsl?.rejectUnauthorized !== true) {
+    missing.push('verified DATABASE_SSL configuration');
+  }
 
   if (missing.length > 0) {
     throw new Error(

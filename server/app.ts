@@ -11,8 +11,9 @@ import { env, validateProductionEnv } from './env';
 import { AppError } from './lib/errors';
 import { getClientIp } from './lib/http';
 import { attachSession, requireAdmin } from './middleware/auth';
+import { bodyLimitMiddleware } from './middleware/body-limit';
 import { corsMiddleware, securityHeaders } from './middleware/security';
-import { seedDefaults } from './services/seed.service';
+import { seedDefaultsOn } from './services/seed.service';
 import { auditRoutes } from './routes/audit';
 import { authRoutes } from './routes/auth';
 import { contentRoutes } from './routes/content';
@@ -31,11 +32,10 @@ export const createApp = () => {
 
   app.use('*', securityHeaders);
   app.use('*', corsMiddleware);
+  app.use('*', bodyLimitMiddleware);
 
   app.use('*', async (_c, next) => {
-    await ensureDatabase(async (db) => {
-      await seedDefaults(db);
-    });
+    await ensureDatabase(seedDefaultsOn);
     await next();
   });
 

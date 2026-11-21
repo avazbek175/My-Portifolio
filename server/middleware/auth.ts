@@ -79,9 +79,10 @@ export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
 /** Revoke the current session and clear the cookie. */
 export const logoutCurrentSession = async (
   sessionId: string,
+  adminId: string,
   c: Parameters<MiddlewareHandler<AppEnv>>[0],
 ): Promise<void> => {
-  await revokeSession(sessionId);
+  await revokeSession(sessionId, adminId);
   clearSessionCookie(c);
 };
 

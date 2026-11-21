@@ -8,11 +8,13 @@ import { mkdir, rm, writeFile, readFile } from 'node:fs/promises';
 import { dirname, join, normalize, resolve, sep } from 'node:path';
 import { env } from '../env';
 import type { StorageAdapter } from './index';
+import { assertSafeStorageKey } from './keys';
 
 const baseDir = resolve(process.cwd(), env.storage.localDir);
 
 /** Resolve a storage key to an absolute path, preventing traversal. */
 export const resolveLocalPath = (key: string): string => {
+  assertSafeStorageKey(key);
   const safeKey = normalize(key).replace(/^([.]{2}[/\\])+/, '');
   const full = resolve(baseDir, safeKey);
 

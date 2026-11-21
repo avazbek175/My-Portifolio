@@ -8,6 +8,7 @@
 import { del, get, put } from '@vercel/blob';
 import { env } from '../env';
 import { StorageError, type StorageAdapter } from './index';
+import { assertSafeStorageKey } from './keys';
 
 /**
  * Blob store access mode. Private stores reject `access: 'public'` at upload
@@ -15,17 +16,15 @@ import { StorageError, type StorageAdapter } from './index';
  * Defaults to `private`, which is served back to the browser through the
  * `/api/files/*` proxy route.
  */
-const blobAccess: 'public' | 'private' =
-  process.env.BLOB_ACCESS?.trim() === 'public' ? 'public' : 'private';
-
 export const blobStorage: StorageAdapter = {
   name: 'vercel-blob',
 
   async put({ key, body, contentType }) {
+    assertSafeStorageKey(key);
     let result;
     try {
       result = await put(key, body, {
-        access: blobAccess,
+        access: env.storage.blobAccess,
         contentType,
         addRandomSuffix: false,
         token: env.storage.blobToken,
@@ -39,11 +38,13 @@ export const blobStorage: StorageAdapter = {
     // Private blobs cannot be fetched directly from the browser, so the public
     // site consumes them through our own proxy route. Public stores expose an
     // absolute URL that can be used as-is.
-    const url = blobAccess === 'public' ? result.url : `${env.storage.publicPrefix}/${key}`;
+    const url =
+      env.storage.blobAccess === 'public' ? result.url : `${env.storage.publicPrefix}/${key}`;
     return { key, url };
   },
 
   async delete(key) {
+    assertSafeStorageKey(key);
     try {
       await del(key, { token: env.storage.blobToken });
     } catch (error) {
@@ -61,8 +62,9 @@ export const blobStorage: StorageAdapter = {
   },
 
   async read(key) {
+    assertSafeStorageKey(key);
     const result = await get(key, {
-      access: blobAccess,
+      access: env.storage.blobAccess,
       token: env.storage.blobToken,
     });
     if (!result || result.statusCode !== 200 || !result.stream) {

@@ -38,12 +38,10 @@ const makeTxProxy = (
 
 const createPgDb = async (): Promise<Db> => {
   const { Pool } = await import('pg');
-  const needsSsl =
-    env.isProduction || /sslmode=require/i.test(env.databaseUrl ?? '');
 
   const pool = new Pool({
     connectionString: env.databaseUrl,
-    ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
+    ssl: env.databaseSsl,
     max: 5,
   });
 
@@ -131,9 +129,22 @@ let dbPromise: Promise<Db> | null = null;
 
 export const getDb = (): Promise<Db> => {
   if (!dbPromise) {
-    dbPromise = env.databaseUrl ? createPgDb() : createPgliteDb();
+    const created = env.databaseUrl ? createPgDb() : createPgliteDb();
+    dbPromise = created;
+    created.catch(() => {
+      if (dbPromise === created) dbPromise = null;
+    });
   }
   return dbPromise;
+};
+
+let readyPromise: Promise<void> | null = null;
+const BOOTSTRAP_LOCK_ID = 0x4d59504f;
+
+const acquireBootstrapLock = async (db: Db, tx: Db): Promise<void> => {
+  if (db.dialect === 'pg') {
+    await tx.query('select pg_advisory_xact_lock($1::bigint)', [BOOTSTRAP_LOCK_ID]);
+  }
 };
 
 export const resetDb = async () => {
@@ -145,45 +156,70 @@ export const resetDb = async () => {
   }
 };
 
-/** Apply all pending migrations. Idempotent and safe to run on every boot. */
-export const runMigrations = async (): Promise<void> => {
-  const db = await getDb();
-
-  await db.query(`
+export const applyMigrations = async (tx: Db): Promise<void> => {
+  await tx.query(`
     create table if not exists _migrations (
       id text primary key,
       applied_at timestamptz not null default now()
     )
   `);
 
-  const applied = await db.query<{ id: string }>('select id from _migrations');
+  const applied = await tx.query<{ id: string }>('select id from _migrations');
   const appliedIds = new Set(applied.map((row) => row.id));
 
   for (const migration of migrations) {
     if (appliedIds.has(migration.id)) continue;
-
-    await db.transaction(async (tx) => {
-      await tx.exec(migration.sql);
-      await tx.query('insert into _migrations (id) values ($1)', [migration.id]);
-    });
+    await tx.exec(migration.sql);
+    await tx.query('insert into _migrations (id) values ($1)', [migration.id]);
   }
+};
+
+/** Apply all pending migrations. Idempotent and safe to run on every boot. */
+export const runMigrations = async (): Promise<void> => {
+  const db = await getDb();
+  await db.transaction(async (tx) => {
+    await acquireBootstrapLock(db, tx);
+    await applyMigrations(tx);
+  });
 };
 
 /** Serialize a JS value for a jsonb column. */
 export const json = (value: unknown): string => JSON.stringify(value ?? null);
 
-let readyPromise: Promise<void> | null = null;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Ensure schema + default content exists. Runs once per process. */
+export const withBootstrapRetry = async <T>(
+  operation: () => Promise<T>,
+  delays: readonly number[] = [0, 100, 300],
+): Promise<T> => {
+  for (let index = 0; index < delays.length; index += 1) {
+    if (delays[index]) await sleep(delays[index]!);
+    try {
+      return await operation();
+    } catch (error) {
+      if (index === delays.length - 1) throw error;
+    }
+  }
+  throw new Error('Bootstrap retry configuration is empty');
+};
+
+const runBootstrap = async (onReady?: (db: Db) => Promise<void>): Promise<void> => {
+  const db = await getDb();
+  await db.transaction(async (tx) => {
+    await acquireBootstrapLock(db, tx);
+    await applyMigrations(tx);
+    if (onReady) await onReady(tx);
+  });
+};
+
+/** Ensure schema + default content exists. Retries transient cold-start failures. */
 export const ensureDatabase = (onReady?: (db: Db) => Promise<void>): Promise<void> => {
   if (!readyPromise) {
-    readyPromise = (async () => {
-      await runMigrations();
-      if (onReady) {
-        const db = await getDb();
-        await onReady(db);
-      }
-    })();
+    const attempt = withBootstrapRetry(() => runBootstrap(onReady));
+    readyPromise = attempt;
+    attempt.catch(() => {
+      if (readyPromise === attempt) readyPromise = null;
+    });
   }
   return readyPromise;
 };

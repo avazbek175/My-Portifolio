@@ -223,6 +223,12 @@ export const getMedia = async (id: string): Promise<Media | null> => {
   return rows[0] ? mapMedia(rows[0]) : null;
 };
 
+export const findMediaByStorageKey = async (key: string): Promise<Media | null> => {
+  const db = await getDb();
+  const rows = await db.query<MediaRow>('select * from media where storage_key = $1', [key]);
+  return rows[0] ? mapMedia(rows[0]) : null;
+};
+
 /** Check whether a media URL is referenced by any content. */
 export const isMediaReferenced = async (url: string): Promise<boolean> => {
   const db = await getDb();

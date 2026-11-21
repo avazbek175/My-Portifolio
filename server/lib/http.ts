@@ -3,17 +3,35 @@
  */
 
 import type { Context } from 'hono';
+import { env } from '../env';
 
-/** Best-effort client IP extraction behind a trusted proxy. */
+const normalizeIp = (value: string): string | null => {
+  const first = value.split(',')[0]?.trim() ?? '';
+  if (!first) return null;
+  const candidate = first.startsWith('[')
+    ? first.slice(1, first.indexOf(']'))
+    : first.includes('.') && first.includes(':')
+      ? first.split(':')[0]!
+      : first;
+  return /^[0-9a-f:.]{1,64}$/i.test(candidate ?? '') ? candidate! : null;
+};
+
+/** Client IP extraction from platform-controlled headers only. */
 export const getClientIp = (c: Context): string => {
-  const forwarded = c.req.header('x-forwarded-for');
-  if (forwarded) return forwarded.split(',')[0]!.trim();
-  return (
-    c.req.header('x-real-ip') ??
-    c.req.header('cf-connecting-ip') ??
-    c.req.header('x-vercel-forwarded-for') ??
-    'unknown'
-  );
+  const names = [
+    ...(env.trustedProxyHeader ? [env.trustedProxyHeader] : []),
+    'x-vercel-forwarded-for',
+    'x-real-ip',
+    'cf-connecting-ip',
+  ];
+
+  for (const name of names) {
+    const value = c.req.header(name);
+    if (!value) continue;
+    const ip = normalizeIp(value);
+    if (ip) return ip;
+  }
+  return 'unknown';
 };
 
 export const getUserAgent = (c: Context): string =>

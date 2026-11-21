@@ -4,13 +4,15 @@
 
 import type { Context } from 'hono';
 import type { ZodType } from 'zod';
-import { AppError, badRequest } from './errors';
+import { AppError, badRequest, payloadTooLarge } from './errors';
+import { isBodyTooLarge } from '../middleware/body-limit';
 
 export const parseJson = async <T>(c: Context, schema: ZodType<T>): Promise<T> => {
   let body: unknown;
   try {
     body = await c.req.json();
   } catch {
+    if (isBodyTooLarge(c)) throw payloadTooLarge();
     throw badRequest('Invalid JSON body');
   }
 

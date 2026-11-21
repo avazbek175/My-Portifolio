@@ -39,17 +39,17 @@ describe('vercel-blob storage adapter', () => {
     const storage = await importAdapter();
 
     const result = await storage.put({
-      key: 'media/2026/01/x.png',
+      key: 'media/2026/01/11111111-1111-4111-8111-111111111111.png',
       body: Buffer.from('data'),
       contentType: 'image/png',
     });
 
     expect(putMock).toHaveBeenCalledWith(
-      'media/2026/01/x.png',
+      'media/2026/01/11111111-1111-4111-8111-111111111111.png',
       expect.any(Buffer),
       expect.objectContaining({ access: 'private', addRandomSuffix: false }),
     );
-    expect(result.url).toBe('/api/files/media/2026/01/x.png');
+    expect(result.url).toBe('/api/files/media/2026/01/11111111-1111-4111-8111-111111111111.png');
   });
 
   it('uses the absolute blob URL when the store is public', async () => {
@@ -57,13 +57,13 @@ describe('vercel-blob storage adapter', () => {
     const storage = await importAdapter('public');
 
     const result = await storage.put({
-      key: 'media/2026/01/x.png',
+      key: 'media/2026/01/11111111-1111-4111-8111-111111111111.png',
       body: Buffer.from('data'),
       contentType: 'image/png',
     });
 
     expect(putMock).toHaveBeenCalledWith(
-      'media/2026/01/x.png',
+      'media/2026/01/11111111-1111-4111-8111-111111111111.png',
       expect.any(Buffer),
       expect.objectContaining({ access: 'public' }),
     );
@@ -78,7 +78,7 @@ describe('vercel-blob storage adapter', () => {
 
     await expect(
       storage.put({
-        key: 'media/2026/01/x.png',
+        key: 'media/2026/01/11111111-1111-4111-8111-111111111111.png',
         body: Buffer.from('data'),
         contentType: 'image/png',
       }),
@@ -94,10 +94,10 @@ describe('vercel-blob storage adapter', () => {
     });
     const storage = await importAdapter();
 
-    const buffer = await storage.read!('media/2026/01/x.png');
+    const buffer = await storage.read!('media/2026/01/11111111-1111-4111-8111-111111111111.png');
 
     expect(getMock).toHaveBeenCalledWith(
-      'media/2026/01/x.png',
+      'media/2026/01/11111111-1111-4111-8111-111111111111.png',
       expect.objectContaining({ access: 'private' }),
     );
     expect([...buffer]).toEqual([1, 2, 3]);

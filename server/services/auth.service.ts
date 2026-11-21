@@ -192,12 +192,18 @@ export const resolveSession = async (
   };
 };
 
-export const revokeSession = async (sessionId: string): Promise<void> => {
+export const revokeSession = async (
+  sessionId: string,
+  adminId: string,
+): Promise<boolean> => {
   const db = await getDb();
-  await db.query(
-    'update sessions set revoked_at = now() where id = $1 and revoked_at is null',
-    [sessionId],
+  const rows = await db.query<{ id: string }>(
+    `update sessions set revoked_at = now()
+     where id = $1 and admin_id = $2 and revoked_at is null
+     returning id`,
+    [sessionId, adminId],
   );
+  return rows.length > 0;
 };
 
 export const revokeOtherSessions = async (

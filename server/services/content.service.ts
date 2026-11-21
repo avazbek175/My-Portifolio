@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import { getDb, json } from '../db';
 import { AppError, badRequest } from '../lib/errors';
+import { assertSafeUrlLikeValues, isSafeCmsUrl } from '../lib/urls';
 import { createCollection } from './collection.service';
 
 /* ------------------------------- Validation ------------------------------ */
@@ -14,10 +15,30 @@ const nullableText = (max: number) =>
 
 const sortOrder = z.number().int().min(0).max(100000).optional();
 
+const cmsUrl = z
+  .string()
+  .trim()
+  .min(1)
+  .max(1000)
+  .refine(isSafeCmsUrl, 'Enter a valid internal path or https:// URL');
+
+const nullableCmsUrl = (allowPlainToken = false) =>
+  z
+    .string()
+    .trim()
+    .max(1000)
+    .refine(
+      (value) => value === '' || isSafeCmsUrl(value, { allowPlainToken }),
+      'Enter a valid internal path or https:// URL',
+    )
+    .nullable()
+    .optional()
+    .transform((value) => value || null);
+
 export const skillSchema = z.object({
   name: z.string().trim().min(1).max(80),
   category: z.string().trim().max(60).default('General'),
-  icon: nullableText(400),
+  icon: nullableCmsUrl(true),
   description: nullableText(400),
   proficiency: z.number().int().min(0).max(100).nullable().optional(),
   sortOrder,
@@ -31,7 +52,7 @@ export const experienceSchema = z.object({
   description: nullableText(2000),
   period: nullableText(80),
   kind: z.enum(['work', 'education']).default('work'),
-  link: nullableText(500),
+  link: nullableCmsUrl(),
   sortOrder,
   visible: z.boolean().default(true),
 });
@@ -49,7 +70,7 @@ export const serviceUpdateSchema = serviceSchema.partial();
 
 export const navSchema = z.object({
   label: z.string().trim().min(1).max(60),
-  href: z.string().trim().min(1).max(1000),
+  href: cmsUrl,
   location: z.enum(['header', 'footer', 'social']).default('header'),
   external: z.boolean().default(false),
   sortOrder,
@@ -220,6 +241,7 @@ export const updatePage = async (
   if (!(PAGE_IDS as readonly string[]).includes(id)) {
     throw badRequest('Unknown page');
   }
+  assertSafeUrlLikeValues(input.content);
 
   const db = await getDb();
   const rows = await db.query<PageRow>(
@@ -263,6 +285,7 @@ export const updateSetting = async (
   if (!(SETTING_KEYS as readonly string[]).includes(key)) {
     throw badRequest('Unknown settings key');
   }
+  assertSafeUrlLikeValues(value);
 
   const db = await getDb();
   const rows = await db.query<{ key: string; value: unknown }>(

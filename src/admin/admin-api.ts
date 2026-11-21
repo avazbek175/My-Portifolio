@@ -219,7 +219,7 @@ export const changePassword = (currentPassword: string, newPassword: string) =>
   });
 
 export const updateProfile = (input: { name?: string; email?: string }) =>
-  apiFetch<{ admin: Admin }>('/api/auth/profile', { method: 'PUT', body: input });
+  apiFetch<{ admin: Admin }>('/api/auth/profile', { method: 'PATCH', body: input });
 
 export const listSessions = () =>
   apiFetch<{ items: SessionSummary[] }>('/api/auth/sessions');

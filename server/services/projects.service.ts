@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { getDb, json } from '../db';
 import { AppError, badRequest } from '../lib/errors';
+import { isSafeCmsUrl } from '../lib/urls';
 
 export const slugSchema = z
   .string()
@@ -18,14 +19,16 @@ export const slugSchema = z
 const urlOrNull = z
   .string()
   .trim()
-  .max(2048)
-  .refine(
-    (value) => value === '' || /^https?:\/\/.+/i.test(value) || value.startsWith('/'),
-    'Enter a valid URL',
-  )
+  .max(1000)
+  .refine((value) => value === '' || isSafeCmsUrl(value), 'Enter a valid URL')
   .nullable()
   .optional()
   .transform((value) => (value ? value : null));
+
+const gallerySchema = z
+  .array(z.string().trim().max(1000).refine(isSafeCmsUrl, 'Enter a valid URL'))
+  .max(30)
+  .default([]);
 
 export const projectInputSchema = z.object({
   title: z.string().trim().min(2, 'Title is required').max(160),
@@ -34,7 +37,7 @@ export const projectInputSchema = z.object({
   description: z.string().trim().max(20000).default(''),
   coverUrl: urlOrNull,
   coverMediaId: z.string().uuid().nullable().optional(),
-  gallery: z.array(z.string().trim().max(2048)).max(30).default([]),
+  gallery: gallerySchema,
   category: z.string().trim().max(80).default('General'),
   tags: z.array(z.string().trim().min(1).max(40)).max(30).default([]),
   repoUrl: urlOrNull,

@@ -6,7 +6,8 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { env } from '../env';
 import { getClientIp } from '../lib/http';
-import { badRequest, notFound } from '../lib/errors';
+import { badRequest, notFound, payloadTooLarge } from '../lib/errors';
+import { isBodyTooLarge } from '../middleware/body-limit';
 import { parseQuery } from '../lib/validation';
 import { recordAudit } from '../services/audit.service';
 import { consumeRateLimit } from '../services/rateLimit.service';
@@ -44,7 +45,13 @@ mediaRoutes.post('/', async (c) => {
     env.rateLimit.uploadWindowSeconds,
   );
 
-  const body = await c.req.parseBody();
+  let body: Record<string, unknown>;
+  try {
+    body = await c.req.parseBody();
+  } catch {
+    if (isBodyTooLarge(c)) throw payloadTooLarge();
+    throw badRequest('Invalid multipart body');
+  }
   const raw = body['file'];
   const files = (Array.isArray(raw) ? raw : [raw]).filter((entry): entry is File =>
     entry instanceof File,

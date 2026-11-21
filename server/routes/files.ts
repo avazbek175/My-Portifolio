@@ -6,7 +6,11 @@
  */
 
 import { Hono } from 'hono';
+import { env } from '../env';
+import { notFound, unauthorized } from '../lib/errors';
+import { findMediaByStorageKey } from '../services/media.service';
 import { getStorage } from '../storage';
+import { isSafeStorageKey } from '../storage/keys';
 import type { AppEnv } from '../types';
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -27,20 +31,31 @@ const contentTypeFor = (key: string): string => {
 export const filesRoutes = new Hono<AppEnv>();
 
 filesRoutes.get('/:key{.+}', async (c) => {
-  const storage = getStorage();
-  if (!storage.read) {
-    return c.notFound();
+  const key = c.req.param('key');
+  if (!isSafeStorageKey(key)) throw notFound('File not found');
+
+  const isPrivateBlob = env.storage.driver === 'vercel-blob' && env.storage.blobAccess === 'private';
+  if (isPrivateBlob && !c.get('admin')) {
+    throw unauthorized('Authentication required for private media');
   }
 
-  const key = c.req.param('key');
+  const media = await findMediaByStorageKey(key);
+  if (!media) throw notFound('File not found');
+
+  const storage = getStorage();
+  if (!storage.read) throw notFound('File not found');
 
   try {
     const buffer = await storage.read(key);
+    const cacheControl =
+      env.storage.driver === 'vercel-blob' && env.storage.blobAccess === 'public'
+        ? 'public, max-age=31536000, immutable'
+        : 'private, no-store';
     return c.body(new Uint8Array(buffer), 200, {
-      'Content-Type': contentTypeFor(key),
-      'Cache-Control': 'public, max-age=31536000, immutable',
+      'Content-Type': media.mimeType || contentTypeFor(key),
+      'Cache-Control': cacheControl,
     });
   } catch {
-    return c.notFound();
+    throw notFound('File not found');
   }
 });

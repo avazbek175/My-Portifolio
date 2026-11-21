@@ -8,6 +8,7 @@ export default defineConfig({
     env: {
       NODE_ENV: 'test',
       PGLITE_DIR: ':memory:',
+      LOCAL_STORAGE_DIR: '/tmp/opencode/my-portifolio-test-uploads',
     },
     pool: 'forks',
     fileParallelism: false,
