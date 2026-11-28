@@ -72,17 +72,16 @@ describe('phase 3 source safety', () => {
     expect(migrations).not.toMatch(/drop\s+column/i);
   });
 
-  it('prepares a secret-protected Vercel outbox scheduler without exposing a public trigger', () => {
+  it('uses an external secret-protected outbox scheduler on Vercel Hobby', () => {
     const app = readSource('server/app.ts');
-    const vercel = JSON.parse(readSource('vercel.json')) as {
-      crons?: Array<{ path: string; schedule: string }>;
-    };
+    const vercel = JSON.parse(readSource('vercel.json')) as Record<string, unknown>;
     const example = readSource('.env.example');
+    const scheduler = readSource('docs/EXTERNAL_SCHEDULER.md');
 
     expect(app).toContain("app.route('/api/cron/outbox', outboxRoutes)");
-    expect(vercel.crons).toEqual(
-      expect.arrayContaining([expect.objectContaining({ path: '/api/cron/outbox' })]),
-    );
+    expect(vercel).not.toHaveProperty('crons');
+    expect(scheduler).toContain('GET https://<deployment-domain>/api/cron/outbox');
+    expect(scheduler).toContain('Authorization: Bearer <CRON_SECRET>');
     expect(example).toContain('CRON_SECRET=');
     expect(example).toContain('OUTBOX_CLAIM_LEASE_SECONDS=');
   });

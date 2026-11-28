@@ -48,10 +48,19 @@ const writePage = (relativePath: string, contents: string): void => {
 
 const run = async (): Promise<void> => {
   const template = readFileSync(resolve(dist, 'index.html'), 'utf8');
+  const pgliteDir = process.env.PGLITE_DIR?.trim();
+  const databaseConfigured = Boolean(
+    process.env.DATABASE_URL?.trim() || (pgliteDir && pgliteDir !== ':memory:'),
+  );
   let raw: ClientPublicContent | undefined;
   try {
     raw = (await getPublicContent()) as unknown as ClientPublicContent;
   } catch {
+    if (databaseConfigured) {
+      throw new Error(
+        '[prerender] CMS unavailable while a database is configured; verify database access and migrations',
+      );
+    }
     console.warn('[prerender] CMS unavailable; using fallback content');
   }
   const site = buildSiteContent(raw ?? null);

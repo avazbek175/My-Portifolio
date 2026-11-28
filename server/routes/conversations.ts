@@ -217,7 +217,7 @@ conversationsRoutes.get('/:id/attachments/:attachmentId', async (c) => {
 
 export const outboxRoutes = new Hono<AppEnv>();
 
-outboxRoutes.post('/', async (c) => {
+const runCronOutbox = async (c: Parameters<Parameters<typeof outboxRoutes.on>[2]>[0]) => {
   const secret = env.cronSecret || process.env.CRON_SECRET?.trim() || undefined;
   if (!secret) return c.json({ ok: false, error: 'cron_not_configured' }, 503);
 
@@ -229,7 +229,9 @@ outboxRoutes.post('/', async (c) => {
 
   const result = await processOutbox(20);
   return c.json({ ok: true, ...result });
-});
+};
+
+outboxRoutes.on(['GET', 'POST'], '/', runCronOutbox);
 
 export const processOutboxManually = async (): Promise<{
   processed: number;

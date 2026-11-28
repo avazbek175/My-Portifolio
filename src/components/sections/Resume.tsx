@@ -28,8 +28,8 @@ const Timeline = ({ title, icon, items, emptyLabel }: TimelineProps) => (
       <p className='mt-8 text-sm text-ink-muted'>{emptyLabel}</p>
     ) : (
       <ol className='mt-10 space-y-9'>
-        {items.map((item) => (
-          <li key={item.id} className='relative border-l border-line pl-7'>
+        {items.map((item, index) => (
+          <li key={`${item.id}-${index}`} className='relative border-l border-line pl-7'>
             <span
               aria-hidden
               className='absolute -left-[5px] top-1.5 size-2.5 border border-brand-text bg-background'

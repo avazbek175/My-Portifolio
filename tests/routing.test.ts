@@ -98,4 +98,102 @@ describe('api routing', () => {
       delete process.env.CRON_SECRET;
     }
   });
+
+  it('accepts Vercel Cron GET requests with a valid bearer secret', async () => {
+    process.env.CRON_SECRET = 'phase6-cron-secret';
+    try {
+      const response = await app.request(`${base}/api/cron/outbox`, {
+        method: 'GET',
+        headers: { authorization: 'Bearer phase6-cron-secret' },
+      });
+      expect(response.status).toBe(200);
+      const text = await response.text();
+      const body = JSON.parse(text) as { ok: boolean; processed: number };
+      expect(body.ok).toBe(true);
+      expect(body.processed).toBeGreaterThanOrEqual(0);
+      expect(text).not.toContain('phase6-cron-secret');
+    } finally {
+      delete process.env.CRON_SECRET;
+    }
+  });
+
+  it('rejects Vercel Cron GET requests with an invalid bearer secret', async () => {
+    process.env.CRON_SECRET = 'phase6-cron-secret';
+    try {
+      const response = await app.request(`${base}/api/cron/outbox`, {
+        method: 'GET',
+        headers: { authorization: 'Bearer wrong-secret' },
+      });
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ ok: false, error: 'unauthorized' });
+    } finally {
+      delete process.env.CRON_SECRET;
+    }
+  });
+
+  it('rejects Vercel Cron GET requests without a bearer secret', async () => {
+    process.env.CRON_SECRET = 'phase6-cron-secret';
+    try {
+      const response = await app.request(`${base}/api/cron/outbox`, { method: 'GET' });
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ ok: false, error: 'unauthorized' });
+    } finally {
+      delete process.env.CRON_SECRET;
+    }
+  });
+
+  it('returns 503 when the cron secret is not configured', async () => {
+    delete process.env.CRON_SECRET;
+    const response = await app.request(`${base}/api/cron/outbox`, {
+      method: 'GET',
+      headers: { authorization: 'Bearer anything' },
+    });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ ok: false, error: 'cron_not_configured' });
+  });
+
+  it('allows concurrent authorized cron requests without exposing the secret', async () => {
+    process.env.CRON_SECRET = 'phase6-concurrent-cron-secret';
+    try {
+      const requests = Array.from({ length: 4 }, () =>
+        app.request(`${base}/api/cron/outbox`, {
+          method: 'GET',
+          headers: { authorization: 'Bearer phase6-concurrent-cron-secret' },
+        }),
+      );
+      const responses = await Promise.all(requests);
+      expect(responses.every((response) => response.status === 200)).toBe(true);
+      const bodies = await Promise.all(responses.map((response) => response.json()));
+      expect(bodies.every((body) => (body as { ok: boolean }).ok)).toBe(true);
+      expect(JSON.stringify(bodies)).not.toContain('phase6-concurrent-cron-secret');
+    } finally {
+      delete process.env.CRON_SECRET;
+    }
+  });
+
+  it('keeps the admin outbox POST endpoint behind admin auth and CSRF', async () => {
+    const unauthenticated = await app.request(`${base}/api/admin/conversations/outbox/process`, {
+      method: 'POST',
+    });
+    expect(unauthenticated.status).toBe(401);
+
+    const loginResponse = await login('admin@example.com', 'Sup3rSecret');
+    const cookie = `sid=${sessionFrom(loginResponse)}`;
+    const me = await app.request(`${base}/api/auth/me`, { headers: { cookie } });
+    const { csrfToken } = (await me.json()) as { csrfToken: string };
+
+    const missingCsrf = await app.request(`${base}/api/admin/conversations/outbox/process`, {
+      method: 'POST',
+      headers: { cookie },
+    });
+    expect(missingCsrf.status).toBe(403);
+
+    const authorized = await app.request(`${base}/api/admin/conversations/outbox/process`, {
+      method: 'POST',
+      headers: { cookie, 'x-csrf-token': csrfToken },
+    });
+    expect(authorized.status).toBe(200);
+    const body = (await authorized.json()) as { ok: boolean };
+    expect(body.ok).toBe(true);
+  });
 });

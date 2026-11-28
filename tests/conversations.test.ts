@@ -7,7 +7,7 @@ import {
   getConversation,
   updateConversation,
 } from '../server/services/conversations.service';
-import { processOutbox } from '../server/services/messaging';
+import { processOutbox, recordProviderEvent } from '../server/services/messaging';
 
 const contactInput = (idempotencyKey: string) => ({
   name: 'Ada Visitor',
@@ -244,4 +244,155 @@ describe('conversation CRM', () => {
     expect(calls.size).toBe(2);
     expect([...calls.values()].every((count) => count === 1)).toBe(true);
   });
+
+  it('reclaims an outbox row after its processing lease expires', async () => {
+    const conversation = await createContactConversation(contactInput(`contact-${randomUUID()}`));
+    const { messageId, outboxId } = await queueEmail(conversation.conversationId, 'expired-lease');
+    const db = await getDb();
+    await db.query(
+      `update message_outbox
+       set status = 'processing', processing_started_at = now() - interval '10 minutes',
+           next_attempt_at = now() - interval '1 minute'
+       where id = $1`,
+      [outboxId],
+    );
+
+    let sends = 0;
+    const result = await processOutbox(10, {
+      email: {
+        name: 'recovery-email',
+        send: async () => {
+          sends += 1;
+          return { ok: true as const, providerMessageId: 'recovered-message' };
+        },
+      },
+    });
+
+    const row = await db.query<{
+      status: string;
+      processing_started_at: string | null;
+      provider_message_id: string | null;
+    }>(
+      'select status, processing_started_at, provider_message_id from message_outbox where id = $1',
+      [outboxId],
+    );
+    const message = await db.query<{ delivery_status: string }>(
+      'select delivery_status from chat_messages where id = $1',
+      [messageId],
+    );
+
+    expect(result.succeeded).toBe(1);
+    expect(sends).toBe(1);
+    expect(row[0]?.status).toBe('sent');
+    expect(row[0]?.processing_started_at).toBeNull();
+    expect(row[0]?.provider_message_id).toBe('recovered-message');
+    expect(message[0]?.delivery_status).toBe('sent');
+  });
+
+  it('does not steal an active lease but recovers the row after expiry', async () => {
+    const conversation = await createContactConversation(contactInput(`contact-${randomUUID()}`));
+    const { outboxId } = await queueEmail(conversation.conversationId, 'active-lease');
+    const db = await getDb();
+    await db.query(
+      `update message_outbox
+       set status = 'processing', processing_started_at = now(),
+           next_attempt_at = now() - interval '1 minute'
+       where id = $1`,
+      [outboxId],
+    );
+
+    const adapter = {
+      name: 'counting-recovery-email',
+      send: async () => ({ ok: true as const, providerMessageId: 'recovered-after-expiry' }),
+    };
+    const whileLeased = await processOutbox(10, { email: adapter });
+    expect(whileLeased.processed).toBe(0);
+
+    await db.query(
+      `update message_outbox
+       set processing_started_at = now() - interval '10 minutes'
+       where id = $1`,
+      [outboxId],
+    );
+    const afterExpiry = await processOutbox(10, { email: adapter });
+    expect(afterExpiry.succeeded).toBe(1);
+
+    const row = await db.query<{ status: string; processing_started_at: string | null }>(
+      'select status, processing_started_at from message_outbox where id = $1',
+      [outboxId],
+    );
+    expect(row[0]?.status).toBe('sent');
+    expect(row[0]?.processing_started_at).toBeNull();
+  });
+
+  it('never sends the same outbox row twice after completion', async () => {
+    const conversation = await createContactConversation(contactInput(`contact-${randomUUID()}`));
+    await queueEmail(conversation.conversationId, 'idempotent-outbox');
+
+    let sends = 0;
+    const adapter = {
+      name: 'idempotent-email',
+      send: async () => {
+        sends += 1;
+        return { ok: true as const, providerMessageId: `provider-${sends}` };
+      },
+    };
+
+    const first = await processOutbox(10, { email: adapter });
+    const second = await processOutbox(10, { email: adapter });
+
+    expect(first.succeeded).toBe(1);
+    expect(second.processed).toBe(0);
+    expect(sends).toBe(1);
+  });
+
+  it('dead-letters unavailable providers without retrying them', async () => {
+    const conversation = await createContactConversation(contactInput(`contact-${randomUUID()}`));
+    const { outboxId } = await queueEmail(conversation.conversationId, 'unavailable-provider');
+
+    const result = await processOutbox(10, {
+      email: {
+        name: 'unavailable-email',
+        send: async () => ({
+          ok: false as const,
+          error: 'Provider not configured',
+          unavailable: true,
+        }),
+      },
+    });
+
+    const row = await dbRow(outboxId);
+    expect(result.failed).toBe(1);
+    expect(row[0]?.status).toBe('dead');
+    expect(row[0]?.processing_started_at).toBeNull();
+  });
+
+  it('records duplicate provider webhook events only once', async () => {
+    const event = {
+      id: `webhook-${randomUUID()}`,
+      provider: 'email',
+      eventType: 'delivered',
+      payload: { messageId: 'provider-1' },
+    };
+
+    const first = await recordProviderEvent(event);
+    const second = await recordProviderEvent(event);
+    const db = await getDb();
+    const rows = await db.query<{ count: string }>(
+      'select count(*)::text as count from provider_webhook_events where id = $1',
+      [event.id],
+    );
+
+    expect(first).toBe(true);
+    expect(second).toBe(false);
+    expect(Number(rows[0]?.count)).toBe(1);
+  });
 });
+
+const dbRow = async (outboxId: string) => {
+  const db = await getDb();
+  return db.query<{
+    status: string;
+    processing_started_at: string | null;
+  }>('select status, processing_started_at from message_outbox where id = $1', [outboxId]);
+};

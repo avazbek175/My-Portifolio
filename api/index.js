@@ -17293,7 +17293,7 @@ conversationsRoutes.get("/:id/attachments/:attachmentId", async (c) => {
   });
 });
 var outboxRoutes = new Hono4();
-outboxRoutes.post("/", async (c) => {
+var runCronOutbox = async (c) => {
   const secret = env.cronSecret || process.env.CRON_SECRET?.trim() || void 0;
   if (!secret) return c.json({ ok: false, error: "cron_not_configured" }, 503);
   const header = c.req.header("authorization") ?? "";
@@ -17303,7 +17303,8 @@ outboxRoutes.post("/", async (c) => {
   }
   const result = await processOutbox(20);
   return c.json({ ok: true, ...result });
-});
+};
+outboxRoutes.on(["GET", "POST"], "/", runCronOutbox);
 
 // server/routes/dashboard.ts
 import { Hono as Hono5 } from "hono";

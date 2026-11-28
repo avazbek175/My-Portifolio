@@ -25,8 +25,8 @@ export const About = () => {
         <div className='mt-14 grid gap-12 lg:grid-cols-2 lg:gap-20'>
           <Reveal>
             <div className='public-prose'>
-              {about.bio.map((paragraph) => (
-                <p key={paragraph.slice(0, 40)} className='text-base sm:text-lg'>
+              {about.bio.map((paragraph, index) => (
+                <p key={`bio-${index}`} className='text-base sm:text-lg'>
                   {paragraph}
                 </p>
               ))}
@@ -34,8 +34,8 @@ export const About = () => {
 
             {about.highlights.length > 0 && (
               <ul className='mt-10 grid gap-px border border-line bg-line sm:grid-cols-2'>
-                {about.highlights.map((highlight) => (
-                  <li key={highlight} className='flex items-start gap-3 bg-background p-4 text-sm'>
+                {about.highlights.map((highlight, index) => (
+                  <li key={`highlight-${index}`} className='flex items-start gap-3 bg-background p-4 text-sm'>
                     <Check className='mt-0.5 size-4 shrink-0 text-brand-text' />
                     <span>{highlight}</span>
                   </li>
@@ -62,8 +62,8 @@ export const About = () => {
                         {category}
                       </p>
                       <ul className='mt-4 grid grid-cols-2 gap-px bg-line sm:grid-cols-3'>
-                        {items.map((tool) => (
-                          <li key={tool.id} className='bg-background p-4'>
+                        {items.map((tool, toolIndex) => (
+                          <li key={`${tool.id}-${toolIndex}`} className='bg-background p-4'>
                             <div className='flex h-9 items-center'>
                               {tool.imgSrc ? (
                                 <img

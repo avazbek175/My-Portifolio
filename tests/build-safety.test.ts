@@ -26,4 +26,29 @@ describe('production build safety', () => {
     const source = readSource('server/lib/http.ts');
     expect(source).not.toContain("'x-forwarded-for'");
   });
+
+  it('does not configure Vercel Cron on the Hobby deployment', () => {
+    const raw = readSource('vercel.json');
+    const config = JSON.parse(raw) as Record<string, unknown>;
+    expect(config).not.toHaveProperty('crons');
+    expect(raw).not.toContain('"crons"');
+    expect(raw).not.toContain('*/5 * * * *');
+    expect(config.rewrites).toEqual([
+      { source: '/api/:path*', destination: '/api/index' },
+      { source: '/projects/:slug', destination: '/projects/:slug.html' },
+      { source: '/((?!api/).*)', destination: '/index.html' },
+    ]);
+    expect(config.functions).toEqual({ 'api/index.js': { maxDuration: 30 } });
+  });
+
+  it('allows external scheduler GET requests to the protected outbox route', () => {
+    const source = readSource('server/routes/conversations.ts');
+    expect(source).toContain("outboxRoutes.on(['GET', 'POST'], '/', runCronOutbox)");
+  });
+
+  it('fails prerender when a configured database cannot provide CMS data', () => {
+    const source = readSource('scripts/prerender.ts');
+    expect(source).toContain('databaseConfigured');
+    expect(source).toContain('CMS unavailable while a database is configured');
+  });
 });

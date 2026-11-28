@@ -23,7 +23,7 @@ export const Services = () => {
         ) : (
           <div className='mt-14 grid gap-px border border-line bg-line md:grid-cols-2 lg:grid-cols-3'>
             {services.map((service, index) => (
-              <Reveal key={service.id} delay={index * 70}>
+              <Reveal key={`${service.id}-${index}`} delay={index * 70}>
                 <article className='group flex h-full flex-col bg-background p-7'>
                   <div className='flex items-center justify-between'>
                     <span className='text-brand-text [&_svg]:size-6'>{service.icon}</span>
