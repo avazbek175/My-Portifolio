@@ -27,6 +27,18 @@ export const parsePositiveInt = (
 
 const blobToken = process.env.BLOB_READ_WRITE_TOKEN?.trim() || '';
 
+export const parseTelegramAdminIds = (raw: string | undefined): readonly string[] => {
+  const value = raw?.trim();
+  if (!value) return Object.freeze([]);
+  const parts = value.split(',').map((part) => part.trim());
+  if (parts.some((part) => !/^[1-9]\d{0,18}$/.test(part))) {
+    throw new Error('Invalid TELEGRAM_ADMIN_IDS: expected comma-separated numeric Telegram user IDs');
+  }
+  return Object.freeze([...new Set(parts)]);
+};
+
+const telegramAdminIds = parseTelegramAdminIds(process.env.TELEGRAM_ADMIN_IDS);
+
 const rawStorageDriver = process.env.STORAGE_DRIVER?.trim().toLowerCase();
 if (rawStorageDriver && rawStorageDriver !== 'local' && rawStorageDriver !== 'vercel-blob') {
   throw new Error('Invalid STORAGE_DRIVER: expected local or vercel-blob');
@@ -175,6 +187,7 @@ export const env = {
       botToken: process.env.TELEGRAM_BOT_TOKEN?.trim() || undefined,
       botUsername: process.env.TELEGRAM_BOT_USERNAME?.trim().replace(/^@/, '') || undefined,
       webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET?.trim() || undefined,
+      adminIds: telegramAdminIds,
       apiBaseUrl:
         process.env.TELEGRAM_API_BASE_URL?.trim() || 'https://api.telegram.org',
     },

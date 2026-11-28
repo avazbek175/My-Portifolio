@@ -73,6 +73,16 @@ var parsePositiveInt = (name, raw, fallback) => {
   return parsed;
 };
 var blobToken = process.env.BLOB_READ_WRITE_TOKEN?.trim() || "";
+var parseTelegramAdminIds = (raw) => {
+  const value = raw?.trim();
+  if (!value) return Object.freeze([]);
+  const parts = value.split(",").map((part) => part.trim());
+  if (parts.some((part) => !/^[1-9]\d{0,18}$/.test(part))) {
+    throw new Error("Invalid TELEGRAM_ADMIN_IDS: expected comma-separated numeric Telegram user IDs");
+  }
+  return Object.freeze([...new Set(parts)]);
+};
+var telegramAdminIds = parseTelegramAdminIds(process.env.TELEGRAM_ADMIN_IDS);
 var rawStorageDriver = process.env.STORAGE_DRIVER?.trim().toLowerCase();
 if (rawStorageDriver && rawStorageDriver !== "local" && rawStorageDriver !== "vercel-blob") {
   throw new Error("Invalid STORAGE_DRIVER: expected local or vercel-blob");
@@ -203,6 +213,7 @@ var env = {
       botToken: process.env.TELEGRAM_BOT_TOKEN?.trim() || void 0,
       botUsername: process.env.TELEGRAM_BOT_USERNAME?.trim().replace(/^@/, "") || void 0,
       webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET?.trim() || void 0,
+      adminIds: telegramAdminIds,
       apiBaseUrl: process.env.TELEGRAM_API_BASE_URL?.trim() || "https://api.telegram.org"
     },
     sms: {
@@ -16234,7 +16245,11 @@ var createTelegramAdapter = (fetchImpl) => ({
       const response = await postJson(
         `${apiBaseUrl}/bot${botToken}/sendMessage`,
         { "x-idempotency-key": input.idempotencyKey },
-        { chat_id: input.to, text: input.body.slice(0, 4096) },
+        {
+          chat_id: input.to,
+          text: input.body.slice(0, 4096),
+          ...input.replyMarkup ? { reply_markup: input.replyMarkup } : {}
+        },
         fetchImpl
       );
       if (!response.ok) {
@@ -18447,8 +18462,162 @@ publicRoutes.post("/contact", async (c) => {
 });
 
 // server/routes/webhooks.ts
-import { createHash as createHash4 } from "node:crypto";
+import { createHash as createHash5 } from "node:crypto";
 import { Hono as Hono11 } from "hono";
+
+// server/services/telegram-admin.service.ts
+import { createHash as createHash4 } from "node:crypto";
+var TELEGRAM_ADMIN_SECTIONS = [
+  { action: "messages", label: "Xabarlar", command: "messages" },
+  { action: "clients", label: "Mijozlar", command: "clients" },
+  { action: "stats", label: "Statistika", command: "stats" },
+  { action: "settings", label: "Bot sozlamalari", command: "settings" },
+  { action: "status", label: "Sayt holati", command: "status" }
+];
+var sectionByCommand = new Map(
+  TELEGRAM_ADMIN_SECTIONS.map((section) => [section.command, section.action])
+);
+var parseTelegramCommand = (text) => {
+  const match = text.trim().match(/^\/([A-Za-z][A-Za-z0-9_]*)(?:@[A-Za-z0-9_]+)?(?:\s+([\s\S]*))?$/);
+  if (!match) return null;
+  return { name: match[1].toLowerCase(), argument: match[2]?.trim() || null };
+};
+var isTelegramAdmin = (userId) => {
+  if (userId === null || userId === void 0) return false;
+  const value = typeof userId === "number" ? String(userId) : userId.trim();
+  if (!/^[1-9]\d{0,18}$/.test(value)) return false;
+  return env.messaging.telegram.adminIds.includes(value);
+};
+var adminKeyboard = () => ({
+  inline_keyboard: [
+    [
+      { text: "Xabarlar", callback_data: "admin:messages" },
+      { text: "Mijozlar", callback_data: "admin:clients" }
+    ],
+    [
+      { text: "Statistika", callback_data: "admin:stats" },
+      { text: "Bot sozlamalari", callback_data: "admin:settings" }
+    ],
+    [{ text: "Sayt holati", callback_data: "admin:status" }]
+  ]
+});
+var ADMIN_MENU_TEXT = "Admin menyusi\n\nBo\u2018limlarni tanlang yoki buyruqlardan foydalaning:\n/messages \u2014 Xabarlar\n/clients \u2014 Mijozlar\n/stats \u2014 Statistika\n/settings \u2014 Bot sozlamalari\n/status \u2014 Sayt holati";
+var WELCOME_TEXT = "Assalomu alaykum! Bu portfel saytining mijozlar bo\u2018limi. Savolingizni yozing, administrator javob beradi.";
+var UNAUTHORIZED_TEXT = "Bu amal faqat administratorlar uchun.";
+var sendText = async (chatId, body, fetchImpl, replyMarkup) => {
+  const idempotencyKey = createHash4("sha256").update(`${chatId}:${Date.now()}:${body}`).digest("hex");
+  const result = await getAdapter("telegram", {}, fetchImpl).send({
+    to: chatId,
+    body,
+    idempotencyKey,
+    ...replyMarkup ? { replyMarkup } : {}
+  });
+  return result.ok;
+};
+var answerCallback = async (callbackId, text, fetchImpl) => {
+  const { botToken, apiBaseUrl } = env.messaging.telegram;
+  if (!botToken) return;
+  try {
+    await fetchImpl(`${apiBaseUrl}/bot${botToken}/answerCallbackQuery`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        callback_query_id: callbackId,
+        text: text.slice(0, 200),
+        show_alert: false
+      })
+    });
+  } catch {
+    return;
+  }
+};
+var sectionText = async (section) => {
+  if (section === "settings") {
+    return `Bot sozlamalari
+
+Telegram token: ${env.messaging.telegram.botToken ? "sozlangan" : "sozlanmagan"}
+Webhook secret: ${env.messaging.telegram.webhookSecret ? "sozlangan" : "sozlanmagan"}
+Admin ID soni: ${env.messaging.telegram.adminIds.length}
+API manzili: ${env.messaging.telegram.apiBaseUrl}`;
+  }
+  if (section === "status") {
+    return `Sayt holati
+
+Muhit: ${env.nodeEnv}
+Storage: ${env.storage.driver}
+CRM: ${env.databaseUrl ? "tashqi database" : "ichki database"}`;
+  }
+  const stats = await getConversationStats();
+  if (section === "messages") {
+    return `Xabarlar
+
+Jami suhbat: ${stats.total}
+O\u2018qilmagan: ${stats.unread}
+Ochiq: ${stats.open}
+Arxivlangan: ${stats.archived}`;
+  }
+  if (section === "stats") {
+    return `Statistika
+
+Web: ${stats.channels.web}
+Email: ${stats.channels.email}
+Telegram: ${stats.channels.telegram}
+SMS: ${stats.channels.sms}`;
+  }
+  const contacts = await listContacts();
+  const linked = contacts.filter((contact) => contact.telegramStatus === "connected").length;
+  return `Mijozlar
+
+Jami mijoz: ${contacts.length}
+Telegram ulangan: ${linked}`;
+};
+var sendTelegramAdminMenu = async (chatId, fetchImpl = fetch) => sendText(chatId, ADMIN_MENU_TEXT, fetchImpl, adminKeyboard());
+var handleTelegramAdminCommand = async (input) => {
+  const command = parseTelegramCommand(input.text);
+  if (!command) return { handled: false, admin: isTelegramAdmin(input.fromId) };
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const admin = isTelegramAdmin(input.fromId);
+  if (command.name === "start") {
+    if (admin) {
+      await sendTelegramAdminMenu(input.chatId, fetchImpl);
+      return { handled: true, admin: true, menu: true };
+    }
+    await sendText(input.chatId, WELCOME_TEXT, fetchImpl);
+    return { handled: true, admin: false };
+  }
+  if (!admin) {
+    await sendText(input.chatId, UNAUTHORIZED_TEXT, fetchImpl);
+    return { handled: true, admin: false };
+  }
+  const section = sectionByCommand.get(command.name);
+  if (!section) {
+    await sendText(input.chatId, "Noma\u2019lum buyruq. Menyu uchun /start yuboring.", fetchImpl);
+    return { handled: true, admin: true };
+  }
+  await sendText(input.chatId, await sectionText(section), fetchImpl, adminKeyboard());
+  return { handled: true, admin: true, section };
+};
+var handleTelegramAdminCallback = async (input) => {
+  const fetchImpl = input.fetchImpl ?? fetch;
+  const admin = isTelegramAdmin(input.fromId);
+  if (!admin) {
+    await answerCallback(input.callbackId, "Ruxsat etilmadi", fetchImpl);
+    if (input.chatId) await sendText(input.chatId, UNAUTHORIZED_TEXT, fetchImpl);
+    return { handled: true, admin: false };
+  }
+  await answerCallback(input.callbackId, "OK", fetchImpl);
+  const action = input.data?.startsWith("admin:") ? input.data.slice(6) : null;
+  const section = action ? TELEGRAM_ADMIN_SECTIONS.find((item) => item.action === action) : void 0;
+  if (!input.chatId) return { handled: true, admin: true };
+  if (!section) {
+    await sendText(input.chatId, "Noma\u2019lum bo\u2018lim. Menyu uchun /start yuboring.", fetchImpl);
+    return { handled: true, admin: true };
+  }
+  await sendText(input.chatId, await sectionText(section.action), fetchImpl, adminKeyboard());
+  return { handled: true, admin: true, section: section.action };
+};
+
+// server/routes/webhooks.ts
 var parseBody = (raw) => {
   if (!raw) return {};
   try {
@@ -18477,7 +18646,7 @@ webhookRoutes.post("/email", async (c) => {
   }
   const body = parseBody(raw);
   const data = nested(body, "data") ?? body;
-  const eventId = stringValue(nested(body, "id"), nested(data, "id"), nested(data, "message_id")) ?? createHash4("sha256").update(raw).digest("hex");
+  const eventId = stringValue(nested(body, "id"), nested(data, "id"), nested(data, "message_id")) ?? createHash5("sha256").update(raw).digest("hex");
   const eventType = stringValue(nested(body, "type"), nested(data, "type"), nested(data, "event")) ?? "unknown";
   const providerMessageId = stringValue(
     nested(data, "message_id"),
@@ -18507,7 +18676,7 @@ webhookRoutes.post("/sms", async (c) => {
     return c.json({ ok: false, error: "invalid_signature" }, 401);
   }
   const body = parseBody(raw);
-  const eventId = stringValue(body.MessageSid, body.message_id, body.id, nested(body, "id")) ?? createHash4("sha256").update(raw).digest("hex");
+  const eventId = stringValue(body.MessageSid, body.message_id, body.id, nested(body, "id")) ?? createHash5("sha256").update(raw).digest("hex");
   const eventType = stringValue(body.SmsStatus, body.status, body.event, nested(body, "type")) ?? "unknown";
   const providerMessageId = stringValue(body.MessageSid, body.message_id, body.id);
   const recorded = await recordProviderEvent({
@@ -18533,12 +18702,32 @@ webhookRoutes.post("/telegram", async (c) => {
   const raw = await c.req.text();
   const body = parseBody(raw);
   const updateId = stringValue(body.update_id);
+  const fallbackEventId = updateId ?? createHash5("sha256").update(raw).digest("hex");
+  const callbackQuery = nested(body, "callback_query");
+  if (callbackQuery) {
+    const callbackId = stringValue(nested(callbackQuery, "id")) ?? fallbackEventId;
+    const callbackRecorded = await recordProviderEvent({
+      id: `telegram:callback:${callbackId}`,
+      provider: "telegram",
+      eventType: "callback_query",
+      payload: body
+    });
+    if (!callbackRecorded) return c.json({ ok: true, ignored: true });
+    const callbackMessage = nested(callbackQuery, "message");
+    const result = await handleTelegramAdminCallback({
+      callbackId,
+      data: stringValue(nested(callbackQuery, "data")),
+      chatId: stringValue(nested(nested(callbackMessage, "chat"), "id")),
+      fromId: stringValue(nested(nested(callbackQuery, "from"), "id"))
+    });
+    return c.json({ ok: true, ...result });
+  }
   const message = nested(body, "message") ?? nested(body, "edited_message");
   const text = stringValue(nested(message, "text"), nested(message, "caption"));
   const chat = nested(message, "chat");
   const chatId = stringValue(nested(chat, "id"));
   const providerMessageId = stringValue(nested(message, "message_id"));
-  const eventId = updateId ?? providerMessageId ?? createHash4("sha256").update(raw).digest("hex");
+  const eventId = updateId ?? providerMessageId ?? fallbackEventId;
   const recorded = await recordProviderEvent({
     id: `telegram:${eventId}`,
     provider: "telegram",
@@ -18547,6 +18736,8 @@ webhookRoutes.post("/telegram", async (c) => {
   });
   if (!recorded || !text || !chatId) return c.json({ ok: true, ignored: true });
   const sender = nested(message, "from");
+  const senderId = stringValue(nested(sender, "id"));
+  const admin = isTelegramAdmin(senderId);
   const senderName = stringValue(nested(sender, "first_name"), nested(sender, "username")) ?? "Telegram visitor";
   const startMatch = text.match(/\/start(?:@\S+)?\s+([A-Za-z0-9_-]{20,200})/);
   if (startMatch?.[1]) {
@@ -18558,10 +18749,19 @@ webhookRoutes.post("/telegram", async (c) => {
       metadata: { chatId }
     }).catch((error48) => {
       console.error("[webhooks] telegram audit failed", {
-        message: error48 instanceof Error ? error48.message : String(error48)
+        message: redactSecrets(
+          error48 instanceof Error ? error48.message : String(error48),
+          sensitiveEnvValues
+        )
       });
     });
-    return c.json({ ok: true, connected: true });
+    if (admin) await sendTelegramAdminMenu(chatId);
+    return c.json({ ok: true, connected: true, admin });
+  }
+  const command = parseTelegramCommand(text);
+  if (command) {
+    const result = await handleTelegramAdminCommand({ text, chatId, fromId: senderId });
+    return c.json({ ok: true, ...result, command: command.name });
   }
   const handled = await addTelegramInbound({
     chatId,

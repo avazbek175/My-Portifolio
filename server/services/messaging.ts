@@ -10,6 +10,7 @@ export type ProviderSendInput = {
   subject?: string;
   body: string;
   idempotencyKey: string;
+  replyMarkup?: Record<string, unknown>;
 };
 
 export type ProviderSendResult =
@@ -254,7 +255,11 @@ const createTelegramAdapter = (fetchImpl: FetchLike): MessagingAdapter => ({
       const response = await postJson(
         `${apiBaseUrl}/bot${botToken}/sendMessage`,
         { 'x-idempotency-key': input.idempotencyKey },
-        { chat_id: input.to, text: input.body.slice(0, 4096) },
+        {
+          chat_id: input.to,
+          text: input.body.slice(0, 4096),
+          ...(input.replyMarkup ? { reply_markup: input.replyMarkup } : {}),
+        },
         fetchImpl,
       );
       if (!response.ok) {

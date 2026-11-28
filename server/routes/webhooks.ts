@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Hono } from 'hono';
-import { env } from '../env';
+import { env, sensitiveEnvValues } from '../env';
 import { recordAudit } from '../services/audit.service';
 import {
   addTelegramInbound,
@@ -11,6 +11,14 @@ import {
   recordProviderEvent,
 } from '../services/messaging';
 import {
+  handleTelegramAdminCallback,
+  handleTelegramAdminCommand,
+  isTelegramAdmin,
+  parseTelegramCommand,
+  sendTelegramAdminMenu,
+} from '../services/telegram-admin.service';
+import {
+  redactSecrets,
   verifyHmacSignature,
   verifySharedSecret,
 } from '../lib/webhooks';
@@ -124,12 +132,35 @@ webhookRoutes.post('/telegram', async (c) => {
   const raw = await c.req.text();
   const body = parseBody(raw);
   const updateId = stringValue(body.update_id);
+  const fallbackEventId = updateId ?? createHash('sha256').update(raw).digest('hex');
+
+  const callbackQuery = nested(body, 'callback_query');
+  if (callbackQuery) {
+    const callbackId = stringValue(nested(callbackQuery, 'id')) ?? fallbackEventId;
+    const callbackRecorded = await recordProviderEvent({
+      id: `telegram:callback:${callbackId}`,
+      provider: 'telegram',
+      eventType: 'callback_query',
+      payload: body,
+    });
+    if (!callbackRecorded) return c.json({ ok: true, ignored: true });
+
+    const callbackMessage = nested(callbackQuery, 'message');
+    const result = await handleTelegramAdminCallback({
+      callbackId,
+      data: stringValue(nested(callbackQuery, 'data')),
+      chatId: stringValue(nested(nested(callbackMessage, 'chat'), 'id')),
+      fromId: stringValue(nested(nested(callbackQuery, 'from'), 'id')),
+    });
+    return c.json({ ok: true, ...result });
+  }
+
   const message = nested(body, 'message') ?? nested(body, 'edited_message');
   const text = stringValue(nested(message, 'text'), nested(message, 'caption'));
   const chat = nested(message, 'chat');
   const chatId = stringValue(nested(chat, 'id'));
   const providerMessageId = stringValue(nested(message, 'message_id'));
-  const eventId = updateId ?? providerMessageId ?? createHash('sha256').update(raw).digest('hex');
+  const eventId = updateId ?? providerMessageId ?? fallbackEventId;
 
   const recorded = await recordProviderEvent({
     id: `telegram:${eventId}`,
@@ -140,6 +171,8 @@ webhookRoutes.post('/telegram', async (c) => {
   if (!recorded || !text || !chatId) return c.json({ ok: true, ignored: true });
 
   const sender = nested(message, 'from');
+  const senderId = stringValue(nested(sender, 'id'));
+  const admin = isTelegramAdmin(senderId);
   const senderName =
     stringValue(nested(sender, 'first_name'), nested(sender, 'username')) ?? 'Telegram visitor';
   const startMatch = text.match(/\/start(?:@\S+)?\s+([A-Za-z0-9_-]{20,200})/);
@@ -152,10 +185,20 @@ webhookRoutes.post('/telegram', async (c) => {
       metadata: { chatId },
     }).catch((error) => {
       console.error('[webhooks] telegram audit failed', {
-        message: error instanceof Error ? error.message : String(error),
+        message: redactSecrets(
+          error instanceof Error ? error.message : String(error),
+          sensitiveEnvValues,
+        ),
       });
     });
-    return c.json({ ok: true, connected: true });
+    if (admin) await sendTelegramAdminMenu(chatId);
+    return c.json({ ok: true, connected: true, admin });
+  }
+
+  const command = parseTelegramCommand(text);
+  if (command) {
+    const result = await handleTelegramAdminCommand({ text, chatId, fromId: senderId });
+    return c.json({ ok: true, ...result, command: command.name });
   }
 
   const handled = await addTelegramInbound({
