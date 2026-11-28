@@ -269,8 +269,52 @@ export const SettingsPage = () => {
                       </span>
                     </div>
                     <p className='mt-3 text-xs text-muted-foreground'>
-                      Webhook: {item.webhookConfigured ? 'configured' : 'not configured'}
+                      Webhook secret: {item.webhookConfigured ? 'configured' : 'not configured'}
                     </p>
+                    {item.provider === 'telegram' && item.telegramHealth && (
+                      <div className='mt-3 space-y-1 border-t border-border/60 pt-3 text-[11px]'>
+                        <p
+                          className={cn(
+                            item.telegramHealth.botValid
+                              ? 'text-[color:var(--admin-success)]'
+                              : 'text-destructive',
+                          )}
+                        >
+                          Telegram API: {item.telegramHealth.botValid ? 'valid token' : 'unavailable'}
+                        </p>
+                        {item.telegramHealth.botUsername && (
+                          <p className='text-muted-foreground'>
+                            Bot: @{item.telegramHealth.botUsername}
+                          </p>
+                        )}
+                        <p className='text-muted-foreground'>
+                          Webhook:{' '}
+                          {!item.telegramHealth.webhookUrl
+                            ? 'not registered'
+                            : item.telegramHealth.webhookUrlMatchesExpected
+                              ? 'registered correctly'
+                              : 'registered with a different URL'}
+                        </p>
+                        {item.telegramHealth.webhookUrl && (
+                          <p className='break-all text-muted-foreground'>
+                            {item.telegramHealth.webhookUrl}
+                          </p>
+                        )}
+                        {item.telegramHealth.pendingUpdateCount !== null && (
+                          <p className='text-muted-foreground'>
+                            Pending updates: {item.telegramHealth.pendingUpdateCount}
+                          </p>
+                        )}
+                        {item.telegramHealth.lastWebhookError && (
+                          <p className='text-destructive'>
+                            Webhook error: {item.telegramHealth.lastWebhookError}
+                          </p>
+                        )}
+                        {item.telegramHealth.error && (
+                          <p className='text-destructive'>API error: {item.telegramHealth.error}</p>
+                        )}
+                      </div>
+                    )}
                     {item.missing.length > 0 && (
                       <p className='mt-1 break-words text-[11px] text-[color:var(--admin-warning)]'>
                         Missing: {item.missing.join(', ')}

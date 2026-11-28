@@ -1,5 +1,6 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { getDb, json, type Db } from '../db';
+import { env } from '../env';
 import { AppError, badRequest, notFound } from '../lib/errors';
 import { hashToken } from '../lib/webhooks';
 import { isChannelConfigured, type MessageChannel } from './messaging';
@@ -9,6 +10,14 @@ const isUniqueViolation = (error: unknown): boolean =>
   error !== null &&
   'code' in error &&
   (error as { code?: unknown }).code === '23505';
+
+const telegramConversationId = (chatId: string): string => {
+  const bytes = createHash('sha256').update(`telegram:${chatId}`).digest();
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+};
 
 export type ConversationStatus = 'open' | 'pending' | 'archived';
 export type ConversationChannel = 'web' | 'email' | 'telegram' | 'sms';
@@ -694,16 +703,28 @@ export const createTelegramToken = async (input: {
   conversationId: string;
   visitorEmail: string | null;
 }): Promise<{ url: string; expiresAt: string }> => {
+  const { botUsername } = env.messaging.telegram;
+  if (!botUsername) throw new AppError(422, 'provider_not_configured', 'Telegram bot username is not configured');
   const token = randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
   const db = await getDb();
+  await db.query(
+    "update telegram_connections set status = 'expired' where status = 'pending' and expires_at <= now()",
+  );
   await db.query(
     `insert into telegram_connections (id, conversation_id, visitor_email, token_hash, expires_at)
      values ($1,$2,$3,$4,$5)`,
     [randomUUID(), input.conversationId, input.visitorEmail, hashToken(token), expiresAt],
   );
-  const { botUsername } = (await import('../env')).env.messaging.telegram;
-  if (!botUsername) throw new AppError(422, 'provider_not_configured', 'Telegram bot username is not configured');
+  await db.query(
+    `update conversations
+     set telegram_status = case
+       when telegram_status = 'not_connected' then 'pending'
+       else telegram_status
+     end, updated_at = now()
+     where id = $1`,
+    [input.conversationId],
+  );
   return {
     url: `https://t.me/${botUsername}?start=${token}`,
     expiresAt,
@@ -728,6 +749,15 @@ export const connectTelegram = async (
   if (!connection.conversation_id) {
     throw new AppError(409, 'conversation_missing', 'Conversation for this token no longer exists');
   }
+  const existingChat = await db.query<{ id: string }>(
+    `select id from conversations
+     where telegram_chat_id = $1 and telegram_status = 'connected' and id <> $2
+     limit 1`,
+    [chatId, connection.conversation_id],
+  );
+  if (existingChat[0]) {
+    throw new AppError(409, 'telegram_chat_conflict', 'This Telegram chat is already connected');
+  }
 
   let connected: { id: string }[];
   try {
@@ -738,8 +768,11 @@ export const connectTelegram = async (
        returning id`,
       [connection.id, chatId],
     );
-  } catch {
-    throw new AppError(409, 'telegram_chat_conflict', 'This Telegram chat is already connected');
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      throw new AppError(409, 'telegram_chat_conflict', 'This Telegram chat is already connected');
+    }
+    throw error;
   }
   if (!connected[0]) {
     throw new AppError(400, 'invalid_telegram_token', 'Telegram token is invalid or expired');
@@ -776,8 +809,25 @@ export const addTelegramInbound = async (input: {
     "select id from conversations where telegram_chat_id = $1 and telegram_status = 'connected'",
     [input.chatId],
   );
-  const conversation = rows[0];
-  if (!conversation) return false;
+  let conversation = rows[0];
+  if (!conversation) {
+    const conversationId = telegramConversationId(input.chatId);
+    await db.query(
+      `insert into conversations (
+         id, subject, channel, visitor_name, telegram_chat_id, telegram_status, unread, last_message_at
+       )
+       values ($1,'Telegram conversation','telegram',$2,$3,'connected',false,now())
+       on conflict (id) do nothing`,
+      [conversationId, input.senderName ?? 'Telegram visitor', input.chatId],
+    );
+    await db.query(
+      `insert into conversation_participants (id, conversation_id, participant_type, participant_id)
+       values ($1,$2,'visitor',$3)
+       on conflict (conversation_id, participant_type, participant_id) do nothing`,
+      [randomUUID(), conversationId, `telegram:${input.chatId}`],
+    );
+    conversation = { id: conversationId };
+  }
   const idempotencyKey = input.providerMessageId
     ? `telegram:${input.providerMessageId}`
     : `telegram:${randomUUID()}`;

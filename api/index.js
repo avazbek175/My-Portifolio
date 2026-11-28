@@ -1,268 +1,10 @@
 import { createRequire as __createRequire } from 'node:module';
 const require = __createRequire(import.meta.url);
 var __defProp = Object.defineProperty;
-var __getOwnPropNames = Object.getOwnPropertyNames;
-var __esm = (fn, res) => function __init() {
-  return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
-};
 var __export = (target, all) => {
   for (var name in all)
     __defProp(target, name, { get: all[name], enumerable: true });
 };
-
-// server/lib/db-ssl.ts
-import { readFileSync } from "node:fs";
-var loadPem, parseSslMode, resolveDatabaseSslOptions;
-var init_db_ssl = __esm({
-  "server/lib/db-ssl.ts"() {
-    loadPem = (name, value, header) => {
-      if (value.includes(header)) return value;
-      let contents;
-      try {
-        contents = readFileSync(value, "utf8");
-      } catch {
-        throw new Error(`Invalid ${name}: expected inline PEM or a readable file path`);
-      }
-      if (!contents.includes(header)) {
-        throw new Error(`Invalid ${name}: expected a PEM-encoded value`);
-      }
-      return contents;
-    };
-    parseSslMode = (databaseUrl) => {
-      try {
-        return new URL(databaseUrl).searchParams.get("sslmode")?.toLowerCase() ?? "";
-      } catch {
-        throw new Error("Invalid DATABASE_URL: expected a PostgreSQL connection string");
-      }
-    };
-    resolveDatabaseSslOptions = (input) => {
-      if (!input.databaseUrl) return void 0;
-      const sslMode = parseSslMode(input.databaseUrl);
-      const isProduction = input.nodeEnv === "production";
-      if (isProduction && sslMode === "disable") {
-        throw new Error("Invalid DATABASE_URL: sslmode=disable is not allowed in production");
-      }
-      if (sslMode && !["disable", "require", "verify-ca", "verify-full"].includes(sslMode)) {
-        throw new Error("Invalid DATABASE_URL: unsupported sslmode");
-      }
-      if (!isProduction && (sslMode === "disable" || sslMode === "")) return void 0;
-      if (input.cert && !input.key || !input.cert && input.key) {
-        throw new Error("Invalid DATABASE_SSL_CERT/DATABASE_SSL_KEY: both must be set together");
-      }
-      const options = { rejectUnauthorized: true };
-      if (input.ca) {
-        options.ca = loadPem("DATABASE_SSL_CA", input.ca, "-----BEGIN CERTIFICATE-----");
-      }
-      if (input.cert && input.key) {
-        options.cert = loadPem("DATABASE_SSL_CERT", input.cert, "-----BEGIN CERTIFICATE-----");
-        options.key = loadPem("DATABASE_SSL_KEY", input.key, "PRIVATE KEY-----");
-      }
-      return options;
-    };
-  }
-});
-
-// server/env.ts
-var env_exports = {};
-__export(env_exports, {
-  env: () => env,
-  parsePositiveInt: () => parsePositiveInt,
-  validateProductionEnv: () => validateProductionEnv
-});
-var parsePositiveInt, blobToken, rawStorageDriver, storageDriver, rawBlobAccess, rawTrustedProxyHeader, databaseSsl, maxTotalBytes, env, validateProductionEnv;
-var init_env = __esm({
-  "server/env.ts"() {
-    init_db_ssl();
-    parsePositiveInt = (name, raw, fallback) => {
-      const value = raw?.trim();
-      if (!value) return fallback;
-      if (!/^\d+$/.test(value)) {
-        throw new Error(`Invalid ${name}: expected a positive integer`);
-      }
-      const parsed = Number(value);
-      if (!Number.isSafeInteger(parsed) || parsed <= 0) {
-        throw new Error(`Invalid ${name}: expected a positive integer`);
-      }
-      return parsed;
-    };
-    blobToken = process.env.BLOB_READ_WRITE_TOKEN?.trim() || "";
-    rawStorageDriver = process.env.STORAGE_DRIVER?.trim().toLowerCase();
-    if (rawStorageDriver && rawStorageDriver !== "local" && rawStorageDriver !== "vercel-blob") {
-      throw new Error("Invalid STORAGE_DRIVER: expected local or vercel-blob");
-    }
-    storageDriver = rawStorageDriver ?? (blobToken ? "vercel-blob" : "local");
-    rawBlobAccess = process.env.BLOB_ACCESS?.trim().toLowerCase() || "private";
-    if (rawBlobAccess !== "private" && rawBlobAccess !== "public") {
-      throw new Error("Invalid BLOB_ACCESS: expected private or public");
-    }
-    rawTrustedProxyHeader = process.env.TRUSTED_PROXY_HEADER?.trim().toLowerCase();
-    if (rawTrustedProxyHeader && !/^[a-z0-9-]{1,64}$/.test(rawTrustedProxyHeader)) {
-      throw new Error("Invalid TRUSTED_PROXY_HEADER");
-    }
-    databaseSsl = resolveDatabaseSslOptions({
-      nodeEnv: process.env.NODE_ENV ?? "development",
-      databaseUrl: process.env.DATABASE_URL?.trim() || void 0,
-      ca: process.env.DATABASE_SSL_CA?.trim() || void 0,
-      cert: process.env.DATABASE_SSL_CERT?.trim() || void 0,
-      key: process.env.DATABASE_SSL_KEY?.trim() || void 0
-    });
-    maxTotalBytes = parsePositiveInt(
-      "UPLOAD_MAX_TOTAL_SIZE",
-      process.env.UPLOAD_MAX_TOTAL_SIZE,
-      32 * 1024 * 1024
-    );
-    env = {
-      nodeEnv: process.env.NODE_ENV ?? "development",
-      isProduction: process.env.NODE_ENV === "production",
-      isTest: process.env.NODE_ENV === "test",
-      /** Postgres connection string. When absent, an embedded PGlite database is used. */
-      databaseUrl: process.env.DATABASE_URL?.trim() || void 0,
-      databaseSsl,
-      /** Directory used by the embedded PGlite database (development). */
-      pgliteDir: process.env.PGLITE_DIR?.trim() || ".data/pglite",
-      appUrl: process.env.APP_URL?.trim() || "http://localhost:5173",
-      trustedProxyHeader: rawTrustedProxyHeader,
-      cronSecret: process.env.CRON_SECRET?.trim() || void 0,
-      storage: {
-        driver: storageDriver,
-        blobToken: blobToken || void 0,
-        blobAccess: rawBlobAccess,
-        localDir: process.env.LOCAL_STORAGE_DIR?.trim() || ".data/uploads",
-        publicPrefix: process.env.LOCAL_STORAGE_PUBLIC_PREFIX?.trim() || "/api/files"
-      },
-      uploads: {
-        maxFileSizeBytes: parsePositiveInt(
-          "UPLOAD_MAX_FILE_SIZE",
-          process.env.UPLOAD_MAX_FILE_SIZE,
-          8 * 1024 * 1024
-        ),
-        maxFilesPerRequest: parsePositiveInt(
-          "UPLOAD_MAX_FILES",
-          process.env.UPLOAD_MAX_FILES,
-          8
-        ),
-        maxTotalBytes,
-        maxDimension: parsePositiveInt(
-          "UPLOAD_MAX_DIMENSION",
-          process.env.UPLOAD_MAX_DIMENSION,
-          8e3
-        ),
-        allowedFormats: ["jpeg", "png", "webp", "avif"]
-      },
-      requests: {
-        maxBodyBytes: maxTotalBytes + 1024 * 1024
-      },
-      session: {
-        /** Idle timeout in seconds. */
-        idleTtlSeconds: parsePositiveInt(
-          "SESSION_IDLE_TTL",
-          process.env.SESSION_IDLE_TTL,
-          60 * 60 * 24
-        ),
-        /** Absolute timeout in seconds. */
-        absoluteTtlSeconds: parsePositiveInt(
-          "SESSION_ABSOLUTE_TTL",
-          process.env.SESSION_ABSOLUTE_TTL,
-          60 * 60 * 24 * 30
-        )
-      },
-      rateLimit: {
-        loginWindowSeconds: parsePositiveInt(
-          "LOGIN_RATE_WINDOW",
-          process.env.LOGIN_RATE_WINDOW,
-          15 * 60
-        ),
-        loginMaxAttempts: parsePositiveInt("LOGIN_RATE_MAX", process.env.LOGIN_RATE_MAX, 8),
-        contactWindowSeconds: parsePositiveInt(
-          "CONTACT_RATE_WINDOW",
-          process.env.CONTACT_RATE_WINDOW,
-          10 * 60
-        ),
-        contactMaxRequests: parsePositiveInt(
-          "CONTACT_RATE_MAX",
-          process.env.CONTACT_RATE_MAX,
-          5
-        ),
-        uploadWindowSeconds: parsePositiveInt(
-          "UPLOAD_RATE_WINDOW",
-          process.env.UPLOAD_RATE_WINDOW,
-          60
-        ),
-        uploadMaxRequests: parsePositiveInt(
-          "UPLOAD_RATE_MAX",
-          process.env.UPLOAD_RATE_MAX,
-          30
-        ),
-        messageWindowSeconds: parsePositiveInt(
-          "MESSAGE_RATE_WINDOW",
-          process.env.MESSAGE_RATE_WINDOW,
-          60
-        ),
-        messageMaxRequests: parsePositiveInt(
-          "MESSAGE_RATE_MAX",
-          process.env.MESSAGE_RATE_MAX,
-          10
-        )
-      },
-      messaging: {
-        email: {
-          provider: process.env.EMAIL_PROVIDER?.trim().toLowerCase() || "resend",
-          apiKey: process.env.EMAIL_PROVIDER_API_KEY?.trim() || void 0,
-          apiUrl: process.env.EMAIL_PROVIDER_API_URL?.trim() || "https://api.resend.com/emails",
-          from: process.env.EMAIL_FROM?.trim() || void 0,
-          webhookSecret: process.env.EMAIL_WEBHOOK_SECRET?.trim() || void 0
-        },
-        telegram: {
-          botToken: process.env.TELEGRAM_BOT_TOKEN?.trim() || void 0,
-          botUsername: process.env.TELEGRAM_BOT_USERNAME?.trim().replace(/^@/, "") || void 0,
-          webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET?.trim() || void 0,
-          apiBaseUrl: process.env.TELEGRAM_API_BASE_URL?.trim() || "https://api.telegram.org"
-        },
-        sms: {
-          provider: process.env.SMS_PROVIDER?.trim().toLowerCase() || "generic",
-          apiKey: process.env.SMS_PROVIDER_API_KEY?.trim() || void 0,
-          apiUrl: process.env.SMS_PROVIDER_API_URL?.trim() || void 0,
-          from: process.env.SMS_FROM?.trim() || void 0,
-          webhookSecret: process.env.SMS_WEBHOOK_SECRET?.trim() || void 0
-        },
-        outbox: {
-          maxAttempts: parsePositiveInt(
-            "OUTBOX_MAX_ATTEMPTS",
-            process.env.OUTBOX_MAX_ATTEMPTS,
-            5
-          ),
-          retryBaseSeconds: parsePositiveInt(
-            "OUTBOX_RETRY_BASE_SECONDS",
-            process.env.OUTBOX_RETRY_BASE_SECONDS,
-            30
-          ),
-          claimLeaseSeconds: parsePositiveInt(
-            "OUTBOX_CLAIM_LEASE_SECONDS",
-            process.env.OUTBOX_CLAIM_LEASE_SECONDS,
-            300
-          )
-        }
-      }
-    };
-    validateProductionEnv = () => {
-      if (!env.isProduction) return;
-      const missing = [];
-      if (!env.databaseUrl) missing.push("DATABASE_URL");
-      if (env.storage.driver === "vercel-blob" && !env.storage.blobToken) {
-        missing.push("BLOB_READ_WRITE_TOKEN");
-      }
-      if (env.storage.driver === "local") missing.push("STORAGE_DRIVER (local storage is not persistent in production)");
-      if (env.databaseUrl && env.databaseSsl?.rejectUnauthorized !== true) {
-        missing.push("verified DATABASE_SSL configuration");
-      }
-      if (missing.length > 0) {
-        throw new Error(
-          `Invalid production configuration. Missing: ${missing.join(", ")}`
-        );
-      }
-    };
-  }
-});
 
 // server/vercel-entry.ts
 import { getRequestListener } from "@hono/node-server";
@@ -270,8 +12,258 @@ import { getRequestListener } from "@hono/node-server";
 // server/app.ts
 import { Hono as Hono12 } from "hono";
 
-// server/db/index.ts
-init_env();
+// server/lib/db-ssl.ts
+import { readFileSync } from "node:fs";
+var loadPem = (name, value, header) => {
+  if (value.includes(header)) return value;
+  let contents;
+  try {
+    contents = readFileSync(value, "utf8");
+  } catch {
+    throw new Error(`Invalid ${name}: expected inline PEM or a readable file path`);
+  }
+  if (!contents.includes(header)) {
+    throw new Error(`Invalid ${name}: expected a PEM-encoded value`);
+  }
+  return contents;
+};
+var parseSslMode = (databaseUrl) => {
+  try {
+    return new URL(databaseUrl).searchParams.get("sslmode")?.toLowerCase() ?? "";
+  } catch {
+    throw new Error("Invalid DATABASE_URL: expected a PostgreSQL connection string");
+  }
+};
+var resolveDatabaseSslOptions = (input) => {
+  if (!input.databaseUrl) return void 0;
+  const sslMode = parseSslMode(input.databaseUrl);
+  const isProduction = input.nodeEnv === "production";
+  if (isProduction && sslMode === "disable") {
+    throw new Error("Invalid DATABASE_URL: sslmode=disable is not allowed in production");
+  }
+  if (sslMode && !["disable", "require", "verify-ca", "verify-full"].includes(sslMode)) {
+    throw new Error("Invalid DATABASE_URL: unsupported sslmode");
+  }
+  if (!isProduction && (sslMode === "disable" || sslMode === "")) return void 0;
+  if (input.cert && !input.key || !input.cert && input.key) {
+    throw new Error("Invalid DATABASE_SSL_CERT/DATABASE_SSL_KEY: both must be set together");
+  }
+  const options = { rejectUnauthorized: true };
+  if (input.ca) {
+    options.ca = loadPem("DATABASE_SSL_CA", input.ca, "-----BEGIN CERTIFICATE-----");
+  }
+  if (input.cert && input.key) {
+    options.cert = loadPem("DATABASE_SSL_CERT", input.cert, "-----BEGIN CERTIFICATE-----");
+    options.key = loadPem("DATABASE_SSL_KEY", input.key, "PRIVATE KEY-----");
+  }
+  return options;
+};
+
+// server/env.ts
+var parsePositiveInt = (name, raw, fallback) => {
+  const value = raw?.trim();
+  if (!value) return fallback;
+  if (!/^\d+$/.test(value)) {
+    throw new Error(`Invalid ${name}: expected a positive integer`);
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    throw new Error(`Invalid ${name}: expected a positive integer`);
+  }
+  return parsed;
+};
+var blobToken = process.env.BLOB_READ_WRITE_TOKEN?.trim() || "";
+var rawStorageDriver = process.env.STORAGE_DRIVER?.trim().toLowerCase();
+if (rawStorageDriver && rawStorageDriver !== "local" && rawStorageDriver !== "vercel-blob") {
+  throw new Error("Invalid STORAGE_DRIVER: expected local or vercel-blob");
+}
+var storageDriver = rawStorageDriver ?? (blobToken ? "vercel-blob" : "local");
+var rawBlobAccess = process.env.BLOB_ACCESS?.trim().toLowerCase() || "private";
+if (rawBlobAccess !== "private" && rawBlobAccess !== "public") {
+  throw new Error("Invalid BLOB_ACCESS: expected private or public");
+}
+var rawTrustedProxyHeader = process.env.TRUSTED_PROXY_HEADER?.trim().toLowerCase();
+if (rawTrustedProxyHeader && !/^[a-z0-9-]{1,64}$/.test(rawTrustedProxyHeader)) {
+  throw new Error("Invalid TRUSTED_PROXY_HEADER");
+}
+var databaseSsl = resolveDatabaseSslOptions({
+  nodeEnv: process.env.NODE_ENV ?? "development",
+  databaseUrl: process.env.DATABASE_URL?.trim() || void 0,
+  ca: process.env.DATABASE_SSL_CA?.trim() || void 0,
+  cert: process.env.DATABASE_SSL_CERT?.trim() || void 0,
+  key: process.env.DATABASE_SSL_KEY?.trim() || void 0
+});
+var maxTotalBytes = parsePositiveInt(
+  "UPLOAD_MAX_TOTAL_SIZE",
+  process.env.UPLOAD_MAX_TOTAL_SIZE,
+  32 * 1024 * 1024
+);
+var env = {
+  nodeEnv: process.env.NODE_ENV ?? "development",
+  isProduction: process.env.NODE_ENV === "production",
+  isTest: process.env.NODE_ENV === "test",
+  /** Postgres connection string. When absent, an embedded PGlite database is used. */
+  databaseUrl: process.env.DATABASE_URL?.trim() || void 0,
+  databaseSsl,
+  /** Directory used by the embedded PGlite database (development). */
+  pgliteDir: process.env.PGLITE_DIR?.trim() || ".data/pglite",
+  appUrl: process.env.APP_URL?.trim() || "http://localhost:5173",
+  trustedProxyHeader: rawTrustedProxyHeader,
+  cronSecret: process.env.CRON_SECRET?.trim() || void 0,
+  storage: {
+    driver: storageDriver,
+    blobToken: blobToken || void 0,
+    blobAccess: rawBlobAccess,
+    localDir: process.env.LOCAL_STORAGE_DIR?.trim() || ".data/uploads",
+    publicPrefix: process.env.LOCAL_STORAGE_PUBLIC_PREFIX?.trim() || "/api/files"
+  },
+  uploads: {
+    maxFileSizeBytes: parsePositiveInt(
+      "UPLOAD_MAX_FILE_SIZE",
+      process.env.UPLOAD_MAX_FILE_SIZE,
+      8 * 1024 * 1024
+    ),
+    maxFilesPerRequest: parsePositiveInt(
+      "UPLOAD_MAX_FILES",
+      process.env.UPLOAD_MAX_FILES,
+      8
+    ),
+    maxTotalBytes,
+    maxDimension: parsePositiveInt(
+      "UPLOAD_MAX_DIMENSION",
+      process.env.UPLOAD_MAX_DIMENSION,
+      8e3
+    ),
+    allowedFormats: ["jpeg", "png", "webp", "avif"]
+  },
+  requests: {
+    maxBodyBytes: maxTotalBytes + 1024 * 1024
+  },
+  session: {
+    /** Idle timeout in seconds. */
+    idleTtlSeconds: parsePositiveInt(
+      "SESSION_IDLE_TTL",
+      process.env.SESSION_IDLE_TTL,
+      60 * 60 * 24
+    ),
+    /** Absolute timeout in seconds. */
+    absoluteTtlSeconds: parsePositiveInt(
+      "SESSION_ABSOLUTE_TTL",
+      process.env.SESSION_ABSOLUTE_TTL,
+      60 * 60 * 24 * 30
+    )
+  },
+  rateLimit: {
+    loginWindowSeconds: parsePositiveInt(
+      "LOGIN_RATE_WINDOW",
+      process.env.LOGIN_RATE_WINDOW,
+      15 * 60
+    ),
+    loginMaxAttempts: parsePositiveInt("LOGIN_RATE_MAX", process.env.LOGIN_RATE_MAX, 8),
+    contactWindowSeconds: parsePositiveInt(
+      "CONTACT_RATE_WINDOW",
+      process.env.CONTACT_RATE_WINDOW,
+      10 * 60
+    ),
+    contactMaxRequests: parsePositiveInt(
+      "CONTACT_RATE_MAX",
+      process.env.CONTACT_RATE_MAX,
+      5
+    ),
+    uploadWindowSeconds: parsePositiveInt(
+      "UPLOAD_RATE_WINDOW",
+      process.env.UPLOAD_RATE_WINDOW,
+      60
+    ),
+    uploadMaxRequests: parsePositiveInt(
+      "UPLOAD_RATE_MAX",
+      process.env.UPLOAD_RATE_MAX,
+      30
+    ),
+    messageWindowSeconds: parsePositiveInt(
+      "MESSAGE_RATE_WINDOW",
+      process.env.MESSAGE_RATE_WINDOW,
+      60
+    ),
+    messageMaxRequests: parsePositiveInt(
+      "MESSAGE_RATE_MAX",
+      process.env.MESSAGE_RATE_MAX,
+      10
+    )
+  },
+  messaging: {
+    email: {
+      provider: process.env.EMAIL_PROVIDER?.trim().toLowerCase() || "resend",
+      apiKey: process.env.EMAIL_PROVIDER_API_KEY?.trim() || void 0,
+      apiUrl: process.env.EMAIL_PROVIDER_API_URL?.trim() || "https://api.resend.com/emails",
+      from: process.env.EMAIL_FROM?.trim() || void 0,
+      webhookSecret: process.env.EMAIL_WEBHOOK_SECRET?.trim() || void 0
+    },
+    telegram: {
+      botToken: process.env.TELEGRAM_BOT_TOKEN?.trim() || void 0,
+      botUsername: process.env.TELEGRAM_BOT_USERNAME?.trim().replace(/^@/, "") || void 0,
+      webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET?.trim() || void 0,
+      apiBaseUrl: process.env.TELEGRAM_API_BASE_URL?.trim() || "https://api.telegram.org"
+    },
+    sms: {
+      provider: process.env.SMS_PROVIDER?.trim().toLowerCase() || "generic",
+      apiKey: process.env.SMS_PROVIDER_API_KEY?.trim() || void 0,
+      apiUrl: process.env.SMS_PROVIDER_API_URL?.trim() || void 0,
+      from: process.env.SMS_FROM?.trim() || void 0,
+      webhookSecret: process.env.SMS_WEBHOOK_SECRET?.trim() || void 0
+    },
+    outbox: {
+      maxAttempts: parsePositiveInt(
+        "OUTBOX_MAX_ATTEMPTS",
+        process.env.OUTBOX_MAX_ATTEMPTS,
+        5
+      ),
+      retryBaseSeconds: parsePositiveInt(
+        "OUTBOX_RETRY_BASE_SECONDS",
+        process.env.OUTBOX_RETRY_BASE_SECONDS,
+        30
+      ),
+      claimLeaseSeconds: parsePositiveInt(
+        "OUTBOX_CLAIM_LEASE_SECONDS",
+        process.env.OUTBOX_CLAIM_LEASE_SECONDS,
+        300
+      )
+    }
+  }
+};
+var validateProductionEnv = () => {
+  if (!env.isProduction) return;
+  const missing = [];
+  if (!env.databaseUrl) missing.push("DATABASE_URL");
+  if (env.storage.driver === "vercel-blob" && !env.storage.blobToken) {
+    missing.push("BLOB_READ_WRITE_TOKEN");
+  }
+  if (env.storage.driver === "local") missing.push("STORAGE_DRIVER (local storage is not persistent in production)");
+  if (env.databaseUrl && env.databaseSsl?.rejectUnauthorized !== true) {
+    missing.push("verified DATABASE_SSL configuration");
+  }
+  if (env.messaging.telegram.botToken && !env.messaging.telegram.apiBaseUrl.startsWith("https://")) {
+    missing.push("HTTPS TELEGRAM_API_BASE_URL");
+  }
+  if (env.messaging.telegram.webhookSecret && (env.messaging.telegram.webhookSecret.length < 1 || env.messaging.telegram.webhookSecret.length > 256)) {
+    missing.push("TELEGRAM_WEBHOOK_SECRET length 1-256");
+  }
+  if (missing.length > 0) {
+    throw new Error(
+      `Invalid production configuration. Missing: ${missing.join(", ")}`
+    );
+  }
+};
+var sensitiveEnvValues = [
+  env.cronSecret,
+  env.storage.blobToken,
+  env.messaging.email.apiKey,
+  env.messaging.email.webhookSecret,
+  env.messaging.telegram.botToken,
+  env.messaging.telegram.webhookSecret,
+  env.messaging.sms.apiKey,
+  env.messaging.sms.webhookSecret
+].filter((value) => Boolean(value));
 
 // server/db/migrations.ts
 var migrations = [
@@ -842,9 +834,6 @@ var ensureDatabase = (onReady) => {
   return readyPromise;
 };
 
-// server/app.ts
-init_env();
-
 // server/lib/errors.ts
 var AppError = class extends Error {
   status;
@@ -865,7 +854,6 @@ var notFound = (message = "Resource not found") => new AppError(404, "not_found"
 var payloadTooLarge = (message = "Payload too large") => new AppError(413, "payload_too_large", message);
 
 // server/lib/http.ts
-init_env();
 var normalizeIp = (value) => {
   const first = value.split(",")[0]?.trim() ?? "";
   if (!first) return null;
@@ -888,14 +876,45 @@ var getClientIp = (c) => {
   return "unknown";
 };
 
+// server/lib/webhooks.ts
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+var safeEqual = (left, right) => {
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+};
+var hashToken = (token) => createHash("sha256").update(token).digest("hex");
+var verifyHmacSignature = ({
+  secret,
+  body,
+  signature,
+  algorithm = "sha256"
+}) => {
+  if (!secret || !signature) return false;
+  const expected = createHmac(algorithm, secret).update(body).digest("hex");
+  const normalized = signature.trim().replace(/^sha256=/i, "").replace(/^sha512=/i, "");
+  return safeEqual(expected.toLowerCase(), normalized.toLowerCase());
+};
+var verifySharedSecret = (expected, provided) => {
+  if (!expected || !provided) return false;
+  return safeEqual(expected, provided);
+};
+var REDACTED = "[REDACTED]";
+var redactSecrets = (value, secrets = []) => {
+  let output = value;
+  for (const secret of secrets) {
+    if (secret) output = output.split(secret).join(REDACTED);
+  }
+  return output.replace(/\/bot[^/\s?"']+/gi, `/bot${REDACTED}`).replace(/(authorization\s*[:=]\s*bearer\s+)[^\s"',]+/gi, `$1${REDACTED}`).replace(/(secret_token\s*[:=]\s*)[^\s"',]+/gi, `$1${REDACTED}`);
+};
+
 // server/middleware/auth.ts
-init_env();
-import { timingSafeEqual } from "node:crypto";
+import { timingSafeEqual as timingSafeEqual2 } from "node:crypto";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 
 // server/services/auth.service.ts
 import { randomBytes, randomUUID } from "node:crypto";
-init_env();
 
 // server/services/password.ts
 import { Algorithm, hash as hash2, verify } from "@node-rs/argon2";
@@ -14862,7 +14881,7 @@ var safeEquals = (a, b) => {
   const bufferA = Buffer.from(a);
   const bufferB = Buffer.from(b);
   if (bufferA.length !== bufferB.length) return false;
-  return timingSafeEqual(bufferA, bufferB);
+  return timingSafeEqual2(bufferA, bufferB);
 };
 var attachSession = async (c, next) => {
   c.set("session", null);
@@ -14898,7 +14917,6 @@ var logoutCurrentSession = async (sessionId, adminId, c) => {
 };
 
 // server/middleware/body-limit.ts
-init_env();
 var tooLargeRequests = /* @__PURE__ */ new WeakSet();
 var isBodyTooLarge = (c) => tooLargeRequests.has(c);
 var createBodyLimitMiddleware = (maxBytes) => {
@@ -14943,7 +14961,6 @@ var createBodyLimitMiddleware = (maxBytes) => {
 var bodyLimitMiddleware = createBodyLimitMiddleware(env.requests.maxBodyBytes);
 
 // server/middleware/security.ts
-init_env();
 import { cors } from "hono/cors";
 var allowedOrigins = new Set(
   [
@@ -14987,7 +15004,7 @@ var corsMiddleware = cors({
 });
 
 // server/services/seed.service.ts
-import { createHash } from "node:crypto";
+import { createHash as createHash2 } from "node:crypto";
 
 // server/data/defaults.ts
 var defaultSettings = {
@@ -15196,7 +15213,7 @@ var defaultProjects = [
 
 // server/services/seed.service.ts
 var seededId = (kind, key) => {
-  const hash3 = createHash("sha1").update(`${kind}:${key}`).digest();
+  const hash3 = createHash2("sha1").update(`${kind}:${key}`).digest();
   const bytes = hash3.subarray(0, 16);
   bytes[6] = bytes[6] & 15 | 80;
   bytes[8] = bytes[8] & 63 | 128;
@@ -15385,7 +15402,6 @@ auditRoutes.get("/", async (c) => {
 
 // server/routes/auth.ts
 import { Hono as Hono2 } from "hono";
-init_env();
 
 // server/services/rateLimit.service.ts
 var WINDOW = (seconds) => `${seconds}`;
@@ -16052,41 +16068,102 @@ contentRoutes.route(
 
 // server/routes/conversations.ts
 import { Hono as Hono4 } from "hono";
-init_env();
-
-// server/lib/webhooks.ts
-import { createHash as createHash2, createHmac, timingSafeEqual as timingSafeEqual2 } from "node:crypto";
-var safeEqual = (left, right) => {
-  const a = Buffer.from(left);
-  const b = Buffer.from(right);
-  if (a.length !== b.length) return false;
-  return timingSafeEqual2(a, b);
-};
-var hashToken = (token) => createHash2("sha256").update(token).digest("hex");
-var verifyHmacSignature = ({
-  secret,
-  body,
-  signature,
-  algorithm = "sha256"
-}) => {
-  if (!secret || !signature) return false;
-  const expected = createHmac(algorithm, secret).update(body).digest("hex");
-  const normalized = signature.trim().replace(/^sha256=/i, "").replace(/^sha512=/i, "");
-  return safeEqual(expected.toLowerCase(), normalized.toLowerCase());
-};
-var verifySharedSecret = (expected, provided) => {
-  if (!expected || !provided) return false;
-  return safeEqual(expected, provided);
-};
 
 // server/services/conversations.service.ts
-import { randomBytes as randomBytes2, randomUUID as randomUUID3 } from "node:crypto";
+import { createHash as createHash3, randomBytes as randomBytes2, randomUUID as randomUUID3 } from "node:crypto";
 
 // server/services/messaging.ts
-init_env();
 var safeError = (value) => {
   const text = value instanceof Error ? value.message : String(value);
-  return text.replace(/\s+/g, " ").slice(0, 300);
+  return redactSecrets(text, sensitiveEnvValues).replace(/\s+/g, " ").slice(0, 300);
+};
+var telegramHealthCache;
+var fetchTelegramApi = async (method, fetchImpl) => {
+  const { botToken, apiBaseUrl, webhookSecret } = env.messaging.telegram;
+  if (!botToken) return { ok: false, error: "TELEGRAM_BOT_TOKEN is not configured" };
+  try {
+    const response = await fetchImpl(`${apiBaseUrl}/bot${botToken}/${method}`);
+    const text = await response.text();
+    let payload;
+    if (text) {
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed === "object") payload = parsed;
+      } catch {
+        payload = void 0;
+      }
+    }
+    const description = typeof payload?.description === "string" ? payload.description : void 0;
+    if (!response.ok || !payload?.ok) {
+      return {
+        ok: false,
+        error: safeError(
+          redactSecrets(description ?? `Telegram returned ${response.status}`, [
+            botToken,
+            webhookSecret
+          ])
+        )
+      };
+    }
+    return { ok: true, result: payload.result, error: null };
+  } catch (cause) {
+    return { ok: false, error: safeError(cause) };
+  }
+};
+var expectedTelegramWebhookUrl = () => {
+  try {
+    return new URL("/api/webhooks/telegram", env.appUrl).toString().replace(/\/$/, "");
+  } catch {
+    return null;
+  }
+};
+var checkTelegramHealth = async (fetchImpl = fetch) => {
+  const now = Date.now();
+  if (telegramHealthCache && telegramHealthCache.expiresAt > now) {
+    return telegramHealthCache.value;
+  }
+  const checkedAt = new Date(now).toISOString();
+  const { botToken, webhookSecret } = env.messaging.telegram;
+  if (!botToken) {
+    const value2 = {
+      checkedAt,
+      botValid: false,
+      botUsername: null,
+      secretConfigured: Boolean(webhookSecret),
+      webhookUrl: null,
+      webhookUrlMatchesExpected: false,
+      pendingUpdateCount: null,
+      lastWebhookError: "TELEGRAM_BOT_TOKEN is not configured",
+      lastWebhookErrorAt: null,
+      error: "TELEGRAM_BOT_TOKEN is not configured"
+    };
+    telegramHealthCache = { value: value2, expiresAt: now + 6e4 };
+    return value2;
+  }
+  const me = await fetchTelegramApi("getMe", fetchImpl);
+  const info = await fetchTelegramApi("getWebhookInfo", fetchImpl);
+  const result = info.result ?? {};
+  const webhookUrl = typeof result.url === "string" && result.url.trim() ? result.url.trim() : null;
+  const expectedUrl = expectedTelegramWebhookUrl();
+  const lastErrorDate = typeof result.last_error_date === "number" && Number.isFinite(result.last_error_date) ? new Date(result.last_error_date * 1e3).toISOString() : null;
+  const lastErrorMessage = typeof result.last_error_message === "string" && result.last_error_message.trim() ? safeError(result.last_error_message) : null;
+  const botUsername = me.ok && typeof me.result?.username === "string" ? me.result.username : null;
+  const value = {
+    checkedAt,
+    botValid: me.ok,
+    botUsername,
+    secretConfigured: Boolean(webhookSecret),
+    webhookUrl,
+    webhookUrlMatchesExpected: Boolean(
+      webhookUrl && expectedUrl && webhookUrl.replace(/\/$/, "") === expectedUrl
+    ),
+    pendingUpdateCount: typeof result.pending_update_count === "number" && Number.isFinite(result.pending_update_count) ? result.pending_update_count : null,
+    lastWebhookError: lastErrorMessage,
+    lastWebhookErrorAt: lastErrorDate,
+    error: me.error ?? info.error ?? null
+  };
+  telegramHealthCache = { value, expiresAt: now + 10 * 60 * 1e3 };
+  return value;
 };
 var postJson = async (url2, headers, body, fetchImpl) => {
   const response = await fetchImpl(url2, {
@@ -16229,9 +16306,10 @@ var getIntegrationStatuses = async () => {
   const db = await getDb();
   const rows = await db.query("select provider, last_check_at, last_success_at, last_error from integration_status");
   const byProvider = new Map(rows.map((row) => [row.provider, row]));
-  return ["email", "telegram", "sms"].map((provider) => {
+  return Promise.all(["email", "telegram", "sms"].map(async (provider) => {
     const row = byProvider.get(provider);
     const missing = missingFor(provider);
+    const telegramHealth = provider === "telegram" && env.messaging.telegram.botToken ? await checkTelegramHealth() : void 0;
     return {
       provider,
       configured: missing.length === 0,
@@ -16239,9 +16317,10 @@ var getIntegrationStatuses = async () => {
       missing,
       lastCheckAt: row?.last_check_at ?? null,
       lastSuccessAt: row?.last_success_at ?? null,
-      lastError: row?.last_error ?? null
+      lastError: row?.last_error ?? null,
+      ...telegramHealth ? { telegramHealth } : {}
     };
-  });
+  }));
 };
 var setIntegrationResult = async (provider, success2, error48, db) => {
   const client = db ?? await getDb();
@@ -16405,6 +16484,13 @@ var applyProviderDeliveryEvent = async (input) => {
 
 // server/services/conversations.service.ts
 var isUniqueViolation = (error48) => typeof error48 === "object" && error48 !== null && "code" in error48 && error48.code === "23505";
+var telegramConversationId = (chatId) => {
+  const bytes = createHash3("sha256").update(`telegram:${chatId}`).digest();
+  bytes[6] = bytes[6] & 15 | 64;
+  bytes[8] = bytes[8] & 63 | 128;
+  const hex3 = bytes.toString("hex");
+  return `${hex3.slice(0, 8)}-${hex3.slice(8, 12)}-${hex3.slice(12, 16)}-${hex3.slice(16, 20)}-${hex3.slice(20, 32)}`;
+};
 var mapSummary = (row) => ({
   id: row.id,
   subject: row.subject,
@@ -16867,16 +16953,28 @@ var getAttachment = async (conversationId, attachmentId) => {
   };
 };
 var createTelegramToken = async (input) => {
+  const { botUsername } = env.messaging.telegram;
+  if (!botUsername) throw new AppError(422, "provider_not_configured", "Telegram bot username is not configured");
   const token = randomBytes2(32).toString("base64url");
   const expiresAt = new Date(Date.now() + 15 * 60 * 1e3).toISOString();
   const db = await getDb();
+  await db.query(
+    "update telegram_connections set status = 'expired' where status = 'pending' and expires_at <= now()"
+  );
   await db.query(
     `insert into telegram_connections (id, conversation_id, visitor_email, token_hash, expires_at)
      values ($1,$2,$3,$4,$5)`,
     [randomUUID3(), input.conversationId, input.visitorEmail, hashToken(token), expiresAt]
   );
-  const { botUsername } = (await Promise.resolve().then(() => (init_env(), env_exports))).env.messaging.telegram;
-  if (!botUsername) throw new AppError(422, "provider_not_configured", "Telegram bot username is not configured");
+  await db.query(
+    `update conversations
+     set telegram_status = case
+       when telegram_status = 'not_connected' then 'pending'
+       else telegram_status
+     end, updated_at = now()
+     where id = $1`,
+    [input.conversationId]
+  );
   return {
     url: `https://t.me/${botUsername}?start=${token}`,
     expiresAt
@@ -16896,6 +16994,15 @@ var connectTelegram = async (token, chatId, senderName) => {
   if (!connection.conversation_id) {
     throw new AppError(409, "conversation_missing", "Conversation for this token no longer exists");
   }
+  const existingChat = await db.query(
+    `select id from conversations
+     where telegram_chat_id = $1 and telegram_status = 'connected' and id <> $2
+     limit 1`,
+    [chatId, connection.conversation_id]
+  );
+  if (existingChat[0]) {
+    throw new AppError(409, "telegram_chat_conflict", "This Telegram chat is already connected");
+  }
   let connected;
   try {
     connected = await db.query(
@@ -16905,8 +17012,11 @@ var connectTelegram = async (token, chatId, senderName) => {
        returning id`,
       [connection.id, chatId]
     );
-  } catch {
-    throw new AppError(409, "telegram_chat_conflict", "This Telegram chat is already connected");
+  } catch (error48) {
+    if (isUniqueViolation(error48)) {
+      throw new AppError(409, "telegram_chat_conflict", "This Telegram chat is already connected");
+    }
+    throw error48;
   }
   if (!connected[0]) {
     throw new AppError(400, "invalid_telegram_token", "Telegram token is invalid or expired");
@@ -16936,8 +17046,25 @@ var addTelegramInbound = async (input) => {
     "select id from conversations where telegram_chat_id = $1 and telegram_status = 'connected'",
     [input.chatId]
   );
-  const conversation = rows[0];
-  if (!conversation) return false;
+  let conversation = rows[0];
+  if (!conversation) {
+    const conversationId = telegramConversationId(input.chatId);
+    await db.query(
+      `insert into conversations (
+         id, subject, channel, visitor_name, telegram_chat_id, telegram_status, unread, last_message_at
+       )
+       values ($1,'Telegram conversation','telegram',$2,$3,'connected',false,now())
+       on conflict (id) do nothing`,
+      [conversationId, input.senderName ?? "Telegram visitor", input.chatId]
+    );
+    await db.query(
+      `insert into conversation_participants (id, conversation_id, participant_type, participant_id)
+       values ($1,$2,'visitor',$3)
+       on conflict (conversation_id, participant_type, participant_id) do nothing`,
+      [randomUUID3(), conversationId, `telegram:${input.chatId}`]
+    );
+    conversation = { id: conversationId };
+  }
   const idempotencyKey = input.providerMessageId ? `telegram:${input.providerMessageId}` : `telegram:${randomUUID3()}`;
   const inserted = await db.query(
     `insert into chat_messages (
@@ -17016,11 +17143,7 @@ var listContacts = async () => {
   }));
 };
 
-// server/storage/index.ts
-init_env();
-
 // server/storage/local.ts
-init_env();
 import { mkdir, rm, writeFile, readFile } from "node:fs/promises";
 import { dirname, join, normalize, resolve, sep } from "node:path";
 
@@ -17063,7 +17186,6 @@ var localStorage = {
 };
 
 // server/storage/vercel-blob.ts
-init_env();
 import { del, get, put } from "@vercel/blob";
 var blobStorage = {
   name: "vercel-blob",
@@ -17410,13 +17532,11 @@ var dashboardRoutes = new Hono5();
 dashboardRoutes.get("/stats", async (c) => c.json(await getDashboardStats()));
 
 // server/routes/files.ts
-init_env();
 import { Hono as Hono6 } from "hono";
 
 // server/services/media.service.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
 import sharp from "sharp";
-init_env();
 var mapMedia = (row) => ({
   id: row.id,
   url: row.url,
@@ -17623,7 +17743,6 @@ filesRoutes.get("/:key{.+}", async (c) => {
 
 // server/routes/media.ts
 import { Hono as Hono7 } from "hono";
-init_env();
 var listQuerySchema2 = external_exports.object({
   page: external_exports.coerce.number().int().min(1).optional(),
   pageSize: external_exports.coerce.number().int().min(1).max(100).optional(),
@@ -18192,7 +18311,6 @@ projectsRoutes.post("/:id/feature", async (c) => {
 // server/routes/public.ts
 import { randomUUID as randomUUID6 } from "node:crypto";
 import { Hono as Hono10 } from "hono";
-init_env();
 
 // server/services/public.service.ts
 var pageMeta = (page, fallback) => ({
@@ -18329,8 +18447,7 @@ publicRoutes.post("/contact", async (c) => {
 });
 
 // server/routes/webhooks.ts
-init_env();
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash4 } from "node:crypto";
 import { Hono as Hono11 } from "hono";
 var parseBody = (raw) => {
   if (!raw) return {};
@@ -18360,7 +18477,7 @@ webhookRoutes.post("/email", async (c) => {
   }
   const body = parseBody(raw);
   const data = nested(body, "data") ?? body;
-  const eventId = stringValue(nested(body, "id"), nested(data, "id"), nested(data, "message_id")) ?? createHash3("sha256").update(raw).digest("hex");
+  const eventId = stringValue(nested(body, "id"), nested(data, "id"), nested(data, "message_id")) ?? createHash4("sha256").update(raw).digest("hex");
   const eventType = stringValue(nested(body, "type"), nested(data, "type"), nested(data, "event")) ?? "unknown";
   const providerMessageId = stringValue(
     nested(data, "message_id"),
@@ -18390,7 +18507,7 @@ webhookRoutes.post("/sms", async (c) => {
     return c.json({ ok: false, error: "invalid_signature" }, 401);
   }
   const body = parseBody(raw);
-  const eventId = stringValue(body.MessageSid, body.message_id, body.id, nested(body, "id")) ?? createHash3("sha256").update(raw).digest("hex");
+  const eventId = stringValue(body.MessageSid, body.message_id, body.id, nested(body, "id")) ?? createHash4("sha256").update(raw).digest("hex");
   const eventType = stringValue(body.SmsStatus, body.status, body.event, nested(body, "type")) ?? "unknown";
   const providerMessageId = stringValue(body.MessageSid, body.message_id, body.id);
   const recorded = await recordProviderEvent({
@@ -18421,7 +18538,7 @@ webhookRoutes.post("/telegram", async (c) => {
   const chat = nested(message, "chat");
   const chatId = stringValue(nested(chat, "id"));
   const providerMessageId = stringValue(nested(message, "message_id"));
-  const eventId = updateId ?? providerMessageId ?? createHash3("sha256").update(raw).digest("hex");
+  const eventId = updateId ?? providerMessageId ?? createHash4("sha256").update(raw).digest("hex");
   const recorded = await recordProviderEvent({
     id: `telegram:${eventId}`,
     provider: "telegram",
@@ -18506,8 +18623,11 @@ var createApp = () => {
       );
     }
     console.error("[api] unhandled error", {
-      message: error48 instanceof Error ? error48.message : String(error48),
-      stack: error48 instanceof Error ? error48.stack : void 0,
+      message: redactSecrets(
+        error48 instanceof Error ? error48.message : String(error48),
+        sensitiveEnvValues
+      ),
+      stack: error48 instanceof Error ? redactSecrets(error48.stack ?? "", sensitiveEnvValues) : void 0,
       path: c.req.path,
       method: c.req.method,
       ip: getClientIp(c)

@@ -218,6 +218,15 @@ export const validateProductionEnv = () => {
   if (env.databaseUrl && env.databaseSsl?.rejectUnauthorized !== true) {
     missing.push('verified DATABASE_SSL configuration');
   }
+  if (env.messaging.telegram.botToken && !env.messaging.telegram.apiBaseUrl.startsWith('https://')) {
+    missing.push('HTTPS TELEGRAM_API_BASE_URL');
+  }
+  if (
+    env.messaging.telegram.webhookSecret &&
+    (env.messaging.telegram.webhookSecret.length < 1 || env.messaging.telegram.webhookSecret.length > 256)
+  ) {
+    missing.push('TELEGRAM_WEBHOOK_SECRET length 1-256');
+  }
 
   if (missing.length > 0) {
     throw new Error(
@@ -225,5 +234,16 @@ export const validateProductionEnv = () => {
     );
   }
 };
+
+export const sensitiveEnvValues: string[] = [
+  env.cronSecret,
+  env.storage.blobToken,
+  env.messaging.email.apiKey,
+  env.messaging.email.webhookSecret,
+  env.messaging.telegram.botToken,
+  env.messaging.telegram.webhookSecret,
+  env.messaging.sms.apiKey,
+  env.messaging.sms.webhookSecret,
+].filter((value): value is string => Boolean(value));
 
 export type Env = typeof env;

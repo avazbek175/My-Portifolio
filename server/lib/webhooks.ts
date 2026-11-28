@@ -34,3 +34,19 @@ export const verifySharedSecret = (
   if (!expected || !provided) return false;
   return safeEqual(expected, provided);
 };
+
+const REDACTED = '[REDACTED]';
+
+export const redactSecrets = (
+  value: string,
+  secrets: Array<string | undefined> = [],
+): string => {
+  let output = value;
+  for (const secret of secrets) {
+    if (secret) output = output.split(secret).join(REDACTED);
+  }
+  return output
+    .replace(/\/bot[^/\s?"']+/gi, `/bot${REDACTED}`)
+    .replace(/(authorization\s*[:=]\s*bearer\s+)[^\s"',]+/gi, `$1${REDACTED}`)
+    .replace(/(secret_token\s*[:=]\s*)[^\s"',]+/gi, `$1${REDACTED}`);
+};

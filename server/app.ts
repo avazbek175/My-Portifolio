@@ -7,9 +7,10 @@
 
 import { Hono } from 'hono';
 import { ensureDatabase } from './db';
-import { env, validateProductionEnv } from './env';
+import { env, sensitiveEnvValues, validateProductionEnv } from './env';
 import { AppError } from './lib/errors';
 import { getClientIp } from './lib/http';
+import { redactSecrets } from './lib/webhooks';
 import { attachSession, requireAdmin } from './middleware/auth';
 import { bodyLimitMiddleware } from './middleware/body-limit';
 import { corsMiddleware, securityHeaders } from './middleware/security';
@@ -86,8 +87,14 @@ export const createApp = () => {
     }
 
     console.error('[api] unhandled error', {
-      message: error instanceof Error ? error.message : String(error),
-      stack: error instanceof Error ? error.stack : undefined,
+      message: redactSecrets(
+        error instanceof Error ? error.message : String(error),
+        sensitiveEnvValues,
+      ),
+      stack:
+        error instanceof Error
+          ? redactSecrets(error.stack ?? '', sensitiveEnvValues)
+          : undefined,
       path: c.req.path,
       method: c.req.method,
       ip: getClientIp(c),

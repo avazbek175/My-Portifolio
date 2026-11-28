@@ -234,6 +234,19 @@ export type ContactSummary = {
   lastActivityAt: string;
 };
 
+export type TelegramHealth = {
+  checkedAt: string;
+  botValid: boolean;
+  botUsername: string | null;
+  secretConfigured: boolean;
+  webhookUrl: string | null;
+  webhookUrlMatchesExpected: boolean;
+  pendingUpdateCount: number | null;
+  lastWebhookError: string | null;
+  lastWebhookErrorAt: string | null;
+  error: string | null;
+};
+
 export type IntegrationStatus = {
   provider: MessageChannel;
   configured: boolean;
@@ -242,6 +255,7 @@ export type IntegrationStatus = {
   lastCheckAt: string | null;
   lastSuccessAt: string | null;
   lastError: string | null;
+  telegramHealth?: TelegramHealth;
 };
 
 export type AuditEntry = {

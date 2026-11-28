@@ -1,5 +1,6 @@
-import { env } from '../env';
+import { env, sensitiveEnvValues } from '../env';
 import { getDb, json, type Db } from '../db';
+import { redactSecrets } from '../lib/webhooks';
 import { recordAudit } from './audit.service';
 
 export type MessageChannel = 'email' | 'telegram' | 'sms';
@@ -22,6 +23,19 @@ export type MessagingAdapter = {
 
 export type AdapterOverrides = Partial<Record<MessageChannel, MessagingAdapter>>;
 
+export type TelegramHealth = {
+  checkedAt: string;
+  botValid: boolean;
+  botUsername: string | null;
+  secretConfigured: boolean;
+  webhookUrl: string | null;
+  webhookUrlMatchesExpected: boolean;
+  pendingUpdateCount: number | null;
+  lastWebhookError: string | null;
+  lastWebhookErrorAt: string | null;
+  error: string | null;
+};
+
 export type IntegrationStatus = {
   provider: MessageChannel;
   configured: boolean;
@@ -30,13 +44,135 @@ export type IntegrationStatus = {
   lastCheckAt: string | null;
   lastSuccessAt: string | null;
   lastError: string | null;
+  telegramHealth?: TelegramHealth;
 };
 
 type FetchLike = typeof fetch;
 
 const safeError = (value: unknown): string => {
   const text = value instanceof Error ? value.message : String(value);
-  return text.replace(/\s+/g, ' ').slice(0, 300);
+  return redactSecrets(text, sensitiveEnvValues).replace(/\s+/g, ' ').slice(0, 300);
+};
+
+type TelegramApiResult = {
+  ok: boolean;
+  result?: Record<string, unknown>;
+  description?: string;
+};
+
+let telegramHealthCache: { value: TelegramHealth; expiresAt: number } | undefined;
+
+export const clearTelegramHealthCache = (): void => {
+  telegramHealthCache = undefined;
+};
+
+const fetchTelegramApi = async (
+  method: string,
+  fetchImpl: FetchLike,
+): Promise<{ ok: boolean; result?: Record<string, unknown>; error: string | null }> => {
+  const { botToken, apiBaseUrl, webhookSecret } = env.messaging.telegram;
+  if (!botToken) return { ok: false, error: 'TELEGRAM_BOT_TOKEN is not configured' };
+  try {
+    const response = await fetchImpl(`${apiBaseUrl}/bot${botToken}/${method}`);
+    const text = await response.text();
+    let payload: TelegramApiResult | undefined;
+    if (text) {
+      try {
+        const parsed: unknown = JSON.parse(text);
+        if (parsed && typeof parsed === 'object') payload = parsed as TelegramApiResult;
+      } catch {
+        payload = undefined;
+      }
+    }
+    const description =
+      typeof payload?.description === 'string' ? payload.description : undefined;
+    if (!response.ok || !payload?.ok) {
+      return {
+        ok: false,
+        error: safeError(
+          redactSecrets(description ?? `Telegram returned ${response.status}`, [
+            botToken,
+            webhookSecret,
+          ]),
+        ),
+      };
+    }
+    return { ok: true, result: payload.result, error: null };
+  } catch (cause) {
+    return { ok: false, error: safeError(cause) };
+  }
+};
+
+const expectedTelegramWebhookUrl = (): string | null => {
+  try {
+    return new URL('/api/webhooks/telegram', env.appUrl).toString().replace(/\/$/, '');
+  } catch {
+    return null;
+  }
+};
+
+export const checkTelegramHealth = async (
+  fetchImpl: FetchLike = fetch,
+): Promise<TelegramHealth> => {
+  const now = Date.now();
+  if (telegramHealthCache && telegramHealthCache.expiresAt > now) {
+    return telegramHealthCache.value;
+  }
+
+  const checkedAt = new Date(now).toISOString();
+  const { botToken, webhookSecret } = env.messaging.telegram;
+  if (!botToken) {
+    const value: TelegramHealth = {
+      checkedAt,
+      botValid: false,
+      botUsername: null,
+      secretConfigured: Boolean(webhookSecret),
+      webhookUrl: null,
+      webhookUrlMatchesExpected: false,
+      pendingUpdateCount: null,
+      lastWebhookError: 'TELEGRAM_BOT_TOKEN is not configured',
+      lastWebhookErrorAt: null,
+      error: 'TELEGRAM_BOT_TOKEN is not configured',
+    };
+    telegramHealthCache = { value, expiresAt: now + 60_000 };
+    return value;
+  }
+
+  const me = await fetchTelegramApi('getMe', fetchImpl);
+  const info = await fetchTelegramApi('getWebhookInfo', fetchImpl);
+  const result = info.result ?? {};
+  const webhookUrl =
+    typeof result.url === 'string' && result.url.trim() ? result.url.trim() : null;
+  const expectedUrl = expectedTelegramWebhookUrl();
+  const lastErrorDate =
+    typeof result.last_error_date === 'number' && Number.isFinite(result.last_error_date)
+      ? new Date(result.last_error_date * 1000).toISOString()
+      : null;
+  const lastErrorMessage =
+    typeof result.last_error_message === 'string' && result.last_error_message.trim()
+      ? safeError(result.last_error_message)
+      : null;
+  const botUsername =
+    me.ok && typeof me.result?.username === 'string' ? me.result.username : null;
+  const value: TelegramHealth = {
+    checkedAt,
+    botValid: me.ok,
+    botUsername,
+    secretConfigured: Boolean(webhookSecret),
+    webhookUrl,
+    webhookUrlMatchesExpected: Boolean(
+      webhookUrl && expectedUrl && webhookUrl.replace(/\/$/, '') === expectedUrl,
+    ),
+    pendingUpdateCount:
+      typeof result.pending_update_count === 'number' && Number.isFinite(result.pending_update_count)
+        ? result.pending_update_count
+        : null,
+    lastWebhookError: lastErrorMessage,
+    lastWebhookErrorAt: lastErrorDate,
+    error: me.error ?? info.error ?? null,
+  };
+  telegramHealthCache = { value, expiresAt: now + 10 * 60 * 1000 };
+  return value;
 };
 
 const postJson = async (
@@ -207,9 +343,13 @@ export const getIntegrationStatuses = async (): Promise<IntegrationStatus[]> => 
   }>('select provider, last_check_at, last_success_at, last_error from integration_status');
 
   const byProvider = new Map(rows.map((row) => [row.provider, row]));
-  return (['email', 'telegram', 'sms'] as MessageChannel[]).map((provider) => {
+  return Promise.all((['email', 'telegram', 'sms'] as MessageChannel[]).map(async (provider) => {
     const row = byProvider.get(provider);
     const missing = missingFor(provider);
+    const telegramHealth =
+      provider === 'telegram' && env.messaging.telegram.botToken
+        ? await checkTelegramHealth()
+        : undefined;
     return {
       provider,
       configured: missing.length === 0,
@@ -218,8 +358,9 @@ export const getIntegrationStatuses = async (): Promise<IntegrationStatus[]> => 
       lastCheckAt: row?.last_check_at ?? null,
       lastSuccessAt: row?.last_success_at ?? null,
       lastError: row?.last_error ?? null,
+      ...(telegramHealth ? { telegramHealth } : {}),
     };
-  });
+  }));
 };
 
 export const setIntegrationResult = async (
